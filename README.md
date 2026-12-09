@@ -44,5 +44,25 @@ historical decision point is the end of that month.
 - `SYN000000001` first reaches status `03` at month 12. `SYN000000009` has
   status `XX` and incomplete follow-up.
 
-Keep real input files in `data/`, model artifacts in `artifacts/`, and
-private run reports in `reports/local/`. These paths are ignored by Git.
+## Freddie Mac data source
+
+The [source contract](source.yaml) records the 2018 annual sample of Freddie
+Mac's Single-Family Loan-Level Dataset. Its file naming and format reference
+is the [October 2026 General User Guide, Release 48](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf).
+
+1. Open the [dataset page](https://www.freddiemac.com/research/datasets/sf-loanlevel-dataset),
+   select **Access Historical Data**, and sign in to Clarity Data Intelligence.
+2. In **SFLLD Data Download**, choose the **2018 sample** and save the ZIP as
+   `data/raw/freddie_mac/sample_2018.zip`.
+3. Verify that the ZIP contains `sample_orig_2018.txt` and `sample_perf_2018.txt`.
+   Record the release and published performance cutoff from the [release notes](https://www.freddiemac.com/fmac-resources/research/pdf/release_notes.pdf),
+   the UTC download time, and SHA-256 hashes for the archive and both members.
+
+Until an authenticated download is verified, use the synthetic CSVs above
+for local demos and CI. The fixtures use the normalized table layout. The
+Freddie Mac text files are headerless and pipe-delimited.
+
+Keep the archive, extracted files, and loan-level outputs in the ignored
+`data/`, `artifacts/`, or `reports/local/` directories. Public research results
+use noncommercial aggregates that comply with the [dataset terms](https://capitalmarkets.freddiemac.com/crt/docs/pdfs/fre_terms_conditions_sflld.pdf)
+and prevent reconstruction of loan records or identification of individuals.

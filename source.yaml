@@ -1,0 +1,55 @@
+contract_version: 1
+
+source:
+  provider: Freddie Mac
+  dataset: Single-Family Loan-Level Dataset
+  variant: Standard Dataset annual sample
+  access:
+    portal: Clarity Data Intelligence
+    sign_in_required: true
+    overview_url: https://www.freddiemac.com/research/datasets/sf-loanlevel-dataset
+  guide:
+    release: 48
+    published_month: "2026-10"
+    url: https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf
+  release_notes_url: https://www.freddiemac.com/fmac-resources/research/pdf/release_notes.pdf
+  terms_url: https://capitalmarkets.freddiemac.com/crt/docs/pdfs/fre_terms_conditions_sflld.pdf
+
+pilot:
+  origination_vintage: 2018
+  local_archive: data/raw/freddie_mac/sample_2018.zip
+  expected_members:
+    origination: sample_orig_2018.txt
+    performance_monthly: sample_perf_2018.txt
+  delimiter: "|"
+  has_header: false
+
+download_provenance:
+  required_fields:
+    - dataset_release
+    - guide_release
+    - origination_vintage
+    - performance_cutoff
+    - downloaded_at_utc
+    - archive_name
+    - archive_sha256
+    - member_sha256
+
+fallback:
+  reason: Access to the real sample requires a signed-in Clarity account.
+  purpose: Local demos and CI smoke tests with normalized synthetic data.
+  files:
+    origination: tests/fixtures/origination.csv
+    performance_monthly: tests/fixtures/performance_monthly.csv
+
+publication:
+  private_paths:
+    - data/
+    - artifacts/
+    - reports/local/
+  public_repo_contents:
+    - Source code and documentation
+    - Synthetic fixtures
+  public_research_results: >-
+    Publish only noncommercial aggregates permitted by the dataset terms that
+    prevent reconstruction of loan records and identification of individuals.

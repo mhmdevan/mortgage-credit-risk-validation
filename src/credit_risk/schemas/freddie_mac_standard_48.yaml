@@ -1,0 +1,90 @@
+schema_version: freddie_mac_standard_48_v1
+guide_release: 48
+layout_url: https://www.freddiemac.com/fmac-resources/research/pdf/file_layout_july_2026.xlsx
+
+file_format:
+  delimiter: "|"
+  has_header: false
+  null_token: ""
+  month_pattern: "[0-9]{6}"
+  month_format: "%Y%m"
+
+# Column order follows the Freddie Mac file layout. Lengths describe source text.
+tables:
+  origination:
+    - {name: credit_score, type: SMALLINT, max_length: 4, missing_codes: ["9999"]}
+    - {name: first_payment_month, type: DATE, max_length: 6}
+    - {name: first_time_homebuyer, type: VARCHAR, max_length: 1, missing_codes: ["9"]}
+    - {name: maturity_month, type: DATE, max_length: 6}
+    - {name: msa_code, type: VARCHAR, max_length: 5}
+    - {name: mortgage_insurance_pct, type: SMALLINT, max_length: 3, missing_codes: ["999"]}
+    - {name: number_of_units, type: SMALLINT, max_length: 2, missing_codes: ["99"]}
+    - {name: occupancy_status, type: VARCHAR, max_length: 1, missing_codes: ["9"]}
+    - {name: original_cltv, type: SMALLINT, max_length: 3, missing_codes: ["999"]}
+    - {name: original_dti, type: SMALLINT, max_length: 3, missing_codes: ["999"]}
+    - {name: original_upb, type: BIGINT, max_length: 12}
+    - {name: original_ltv, type: SMALLINT, max_length: 3, missing_codes: ["999"]}
+    - {name: original_interest_rate, type: "DECIMAL(6,3)", max_length: 6}
+    - {name: channel, type: VARCHAR, max_length: 1, missing_codes: ["9"]}
+    - {name: prepayment_penalty, type: VARCHAR, max_length: 1}
+    - {name: amortization_type, type: VARCHAR, max_length: 5}
+    - {name: property_state, type: VARCHAR, max_length: 2}
+    - {name: property_type, type: VARCHAR, max_length: 2, missing_codes: ["99"]}
+    - {name: postal_code, type: VARCHAR, max_length: 3, missing_codes: ["000"]}
+    - {name: loan_id, type: VARCHAR, max_length: 12}
+    - {name: loan_purpose, type: VARCHAR, max_length: 1, missing_codes: ["9"]}
+    - {name: original_loan_term, type: SMALLINT, max_length: 3}
+    - {name: number_of_borrowers, type: SMALLINT, max_length: 2, missing_codes: ["99"]}
+    - {name: seller_name, type: VARCHAR, max_length: 60}
+    - {name: super_conforming, type: VARCHAR, max_length: 1}
+    - {name: pre_harp_loan_id, type: VARCHAR, max_length: 12}
+    - {name: special_eligibility_program, type: VARCHAR, max_length: 1}
+    - {name: harp, type: VARCHAR, max_length: 1}
+    - {name: property_valuation_method, type: VARCHAR, max_length: 1, missing_codes: ["7"]}
+    - {name: interest_only, type: VARCHAR, max_length: 1}
+    - {name: vantage_score_4, type: SMALLINT, max_length: 4, missing_codes: ["9999"]}
+
+  performance_monthly:
+    - {name: loan_id, type: VARCHAR, max_length: 12}
+    - {name: reporting_month, type: DATE, max_length: 6}
+    - {name: current_actual_upb, type: "DECIMAL(14,2)", max_length: 12}
+    - name: delinquency_status
+      type: VARCHAR
+      max_length: 3
+      code_pattern: "(?:[0-9]{2}|RA|XX)"
+      missing_codes: ["XX"]
+      special_codes: {RA: reo_acquisition}
+    - {name: loan_age, type: SMALLINT, max_length: 3}
+    - {name: remaining_months_to_maturity, type: SMALLINT, max_length: 3}
+    - {name: defect_settlement_month, type: DATE, max_length: 6}
+    - {name: modification_flag, type: VARCHAR, max_length: 1}
+    - name: zero_balance_code
+      type: VARCHAR
+      max_length: 2
+      codes: ["01", "02", "03", "09", "15", "16", "96"]
+    - {name: zero_balance_month, type: DATE, max_length: 6}
+    - {name: current_interest_rate, type: "DECIMAL(8,3)", max_length: 8}
+    - {name: current_non_interest_bearing_upb, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: last_paid_installment_month, type: DATE, max_length: 6}
+    - {name: mi_recoveries, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: net_sales_proceeds, type: "DECIMAL(14,2)", max_length: 14}
+    - {name: non_mi_recoveries, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: total_expenses, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: legal_costs, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: maintenance_preservation_costs, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: taxes_and_insurance, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: miscellaneous_expenses, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: actual_loss, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: cumulative_modification_costs, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: interest_rate_step, type: VARCHAR, max_length: 1}
+    - {name: payment_deferral_flag, type: VARCHAR, max_length: 1}
+    - {name: estimated_ltv, type: SMALLINT, max_length: 4, missing_codes: ["999"]}
+    - {name: zero_balance_removal_upb, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: delinquent_accrued_interest, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: delinquency_due_to_disaster, type: VARCHAR, max_length: 1}
+    - {name: borrower_assistance_plan, type: VARCHAR, max_length: 1}
+    - {name: current_period_modification_costs, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: current_interest_bearing_upb, type: "DECIMAL(14,2)", max_length: 12}
+    - {name: mi_cancellation_indicator, type: VARCHAR, max_length: 1, missing_codes: ["7"]}
+    - {name: servicer_name, type: VARCHAR, max_length: 60}
+    - {name: bankruptcy_cramdown_costs, type: "DECIMAL(14,2)", max_length: 12}

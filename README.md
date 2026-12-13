@@ -62,6 +62,15 @@ Until an authenticated download is verified, use the synthetic CSVs above
 for local demos and CI. The fixtures use the normalized table layout. The
 Freddie Mac text files are headerless and pipe-delimited.
 
+The [Release 48 schema](src/credit_risk/schemas/freddie_mac_standard_48.yaml)
+records the 31 origination columns and 35 performance columns in file order.
+Use `credit_risk.freddie_mac.read_freddie_mac_file(connection, path, table)`
+with an open DuckDB connection, a path to an extracted text file, and table
+`origination` or `performance_monthly`. The reader returns a DuckDB relation
+with month fields represented as first-of-month dates and identifiers and
+status codes represented as strings. Empty fields become NULL. Published
+markers such as `9999` and `XX` remain available for data-quality checks.
+
 Keep the archive, extracted files, and loan-level outputs in the ignored
 `data/`, `artifacts/`, or `reports/local/` directories. Public research results
 use noncommercial aggregates that comply with the [dataset terms](https://capitalmarkets.freddiemac.com/crt/docs/pdfs/fre_terms_conditions_sflld.pdf)

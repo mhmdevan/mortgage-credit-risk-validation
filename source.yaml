@@ -17,6 +17,7 @@ source:
 
 pilot:
   origination_vintage: 2018
+  schema_version: freddie_mac_standard_48_v1
   local_archive: data/raw/freddie_mac/sample_2018.zip
   expected_members:
     origination: sample_orig_2018.txt

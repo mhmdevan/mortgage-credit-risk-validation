@@ -13,6 +13,7 @@ import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
+from credit_risk.quality_report import write_quality_report
 
 
 def _count_csv_records(path: Path) -> int:
@@ -85,6 +86,27 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("data/validated"),
         help="Directory for validated tables and quarantine (default: data/validated).",
     )
+    report = commands.add_parser(
+        "report-data-quality", help="Summarize validated data in JSON and CSV."
+    )
+    report.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/processed"),
+        help="Directory produced by ingest (default: data/processed).",
+    )
+    report.add_argument(
+        "--validated-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    report.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/local/data_quality"),
+        help="Directory for the report bundle (default: reports/local/data_quality).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -115,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                     "rows"
                 ],
             }
-        else:
+        elif args.command == "validate-data":
             manifest = validate_freddie_mac_data(args.input_dir, args.output_dir)
             summary = {
                 "manifest": str(args.output_dir / "manifest.json"),
@@ -124,6 +146,27 @@ def main(argv: list[str] | None = None) -> int:
                         key: value for key, value in stats.items() if key != "files"
                     }
                     for table, stats in manifest["tables"].items()
+                },
+            }
+        else:
+            quality_report = write_quality_report(
+                args.input_dir, args.validated_dir, args.output_dir
+            )
+            metrics = (
+                "input_rows",
+                "accepted_rows",
+                "quarantined_rows",
+                "exact_duplicates_removed",
+                "distinct_loans",
+                "first_month",
+                "last_month",
+            )
+            summary = {
+                "csv": str(args.output_dir / "data_quality.csv"),
+                "json": str(args.output_dir / "data_quality.json"),
+                "tables": {
+                    table: {key: stats["total"][key] for key in metrics}
+                    for table, stats in quality_report["tables"].items()
                 },
             }
     except duckdb.Error as error:

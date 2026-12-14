@@ -1,3 +1,4 @@
+import csv
 import json
 import subprocess
 from pathlib import Path
@@ -35,7 +36,7 @@ def ingested_project(tmp_path: Path) -> Path:
         _origination(two, score=710),
         _origination(two, score=780),
         _origination(three, month=""),
-        _origination(four),
+        _origination(four, score=9999),
         _origination(""),
     ]
     performance = [
@@ -71,9 +72,9 @@ def ingested_project(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _validate(project: Path) -> subprocess.CompletedProcess[str]:
+def _run_cli(project: Path, command: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["credit-risk", "validate-data"],
+        ["credit-risk", command],
         cwd=project,
         capture_output=True,
         text=True,
@@ -84,7 +85,7 @@ def _validate(project: Path) -> subprocess.CompletedProcess[str]:
 def test_quality_accounts_for_duplicates_and_quarantines_each_invalid_key(
     ingested_project: Path,
 ) -> None:
-    result = _validate(ingested_project)
+    result = _run_cli(ingested_project, "validate-data")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["tables"] == {
         "origination": {
@@ -148,7 +149,7 @@ def test_quality_accounts_for_duplicates_and_quarantines_each_invalid_key(
     for stats in manifest["tables"].values():
         for artifact in stats["files"].values():
             assert file_sha256(output / artifact["file"]) == artifact["sha256"]
-    rerun = _validate(ingested_project)
+    rerun = _run_cli(ingested_project, "validate-data")
     assert rerun.returncode == 0, rerun.stderr
     assert rerun.stdout == result.stdout
     assert manifest_path.read_bytes() == before
@@ -176,7 +177,7 @@ def test_incomplete_ingestion_never_publishes_validation(
         record["tables"]["performance_monthly"]["rows"] += 1
         manifest.write_text(json.dumps(record), encoding="utf-8")
 
-    result = _validate(ingested_project)
+    result = _run_cli(ingested_project, "validate-data")
     assert result.returncode == 1
     assert error in result.stderr
     assert not (ingested_project / "data" / "validated").exists()
@@ -206,8 +207,93 @@ def test_quality_quarantines_date_with_a_non_monthly_day(
     manifest["tables"]["performance_monthly"]["sha256"] = file_sha256(parquet)
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-    result = _validate(ingested_project)
+    result = _run_cli(ingested_project, "validate-data")
     assert result.returncode == 0, result.stderr
     performance = json.loads(result.stdout)["tables"]["performance_monthly"]
     assert performance["accepted_rows"] == 5
     assert performance["quarantine_reasons"]["invalid_month"] == 2
+
+
+def test_quality_report_summarizes_files_and_months(ingested_project: Path) -> None:
+    validation = _run_cli(ingested_project, "validate-data")
+    assert validation.returncode == 0, validation.stderr
+    result = _run_cli(ingested_project, "report-data-quality")
+    assert result.returncode == 0, result.stderr
+
+    output = ingested_project / "reports" / "local" / "data_quality"
+    json_path = output / "data_quality.json"
+    csv_path = output / "data_quality.csv"
+    contents = json_path.read_bytes()
+    report = json.loads(contents)
+    assert report["csv_sha256"] == file_sha256(csv_path)
+    assert report["origination_vintage"] == 2018
+    origination = report["tables"]["origination"]
+    assert origination["source_member"] == "sample_orig_2018.txt"
+    assert origination["total"]["distinct_loans"] == 2
+    assert origination["total"]["missingness"]["credit_score"] == {
+        "null_rows": 0,
+        "sentinel_rows": 1,
+        "missing_rows": 1,
+        "missing_rate": 0.5,
+    }
+
+    performance = report["tables"]["performance_monthly"]
+    total = performance["total"]
+    assert total["first_month"] == "2018-03"
+    assert total["last_month"] == "2018-11"
+    assert total["distinct_loans"] == 1
+    assert total["missingness"]["delinquency_status"] == {
+        "null_rows": 1,
+        "sentinel_rows": 1,
+        "missing_rows": 2,
+        "missing_rate": 2 / 6,
+    }
+    codes = {
+        entry["code"]: entry["rows"]
+        for entry in total["code_counts"]["delinquency_status"]
+    }
+    assert codes == {"00": 2, "RA": 1, "XX": 1, "99": 1, None: 1}
+    for metric in (
+        "input_rows",
+        "accepted_rows",
+        "quarantined_rows",
+        "exact_duplicates_removed",
+    ):
+        assert sum(part[metric] for part in performance["partitions"]) == total[metric]
+    month = {part["month"]: part for part in performance["partitions"]}
+    assert month["2018-03"]["quarantined_rows"] == 3
+    assert month["2018-03"]["exact_duplicates_removed"] == 1
+    assert month[None]["quarantine_reasons"] == {"invalid_month": 1}
+    assert month[None]["missingness"]["delinquency_status"]["missing_rate"] is None
+
+    with csv_path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {
+        "table": "performance_monthly",
+        "source_member": "sample_perf_2018.txt",
+        "scope": "month",
+        "month": "2018-03",
+        "metric": "quarantined_rows",
+        "field": "",
+        "category": "",
+        "value": "3",
+    } in rows
+    assert any(row["metric"] == "code_rows" and row["category"] == "00" for row in rows)
+    rerun = _run_cli(ingested_project, "report-data-quality")
+    assert rerun.returncode == 0, rerun.stderr
+    assert rerun.stdout == result.stdout
+    assert json_path.read_bytes() == contents
+
+
+def test_quality_report_rejects_mismatched_runs(ingested_project: Path) -> None:
+    validation = _run_cli(ingested_project, "validate-data")
+    assert validation.returncode == 0, validation.stderr
+    manifest_path = ingested_project / "data" / "validated" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["input_manifest_sha256"] = "0" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = _run_cli(ingested_project, "report-data-quality")
+    assert result.returncode == 1
+    assert "manifests refer to different runs" in result.stderr
+    assert not (ingested_project / "reports" / "local" / "data_quality").exists()

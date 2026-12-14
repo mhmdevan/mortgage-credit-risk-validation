@@ -127,3 +127,27 @@ The command publishes two accepted tables and two `quarantine/` tables under
 for every input row as accepted, quarantined, or an exact duplicate removed.
 It prints the counts and quarantine reasons to the terminal. Use `--input-dir`
 or `--output-dir` to select other run directories.
+
+## Report data quality
+
+Use the completed ingestion and validation outputs to generate the report.
+
+```bat
+uv run --locked credit-risk report-data-quality
+```
+
+The command publishes `data_quality.json` and `data_quality.csv` together
+under `reports/local/data_quality/`. Both contain counts for each source file
+and month, including exact duplicates removed and quarantine reasons. The
+origination partitions use the first payment month and the performance
+partitions use the reporting month. The empty month bucket accounts for
+records with a missing or invalid partition month.
+
+Profiles of the accepted rows record distinct loans, date coverage,
+missingness, and selected code distributions. Missingness counts SQL nulls
+and the schema's documented missing-value codes separately. The combined
+rate uses accepted rows as the denominator.
+
+The JSON report records the input and validation manifest hashes. The CSV
+uses one row per metric, with file and month scopes for filtering. Use
+`--input-dir`, `--validated-dir`, or `--output-dir` to select other run paths.

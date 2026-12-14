@@ -14,7 +14,7 @@ _KEYS = {
     "origination": ("loan_id",),
     "performance_monthly": ("loan_id", "reporting_month"),
 }
-_REQUIRED_MONTH = {
+MONTH_COLUMNS = {
     "origination": "first_payment_month",
     "performance_monthly": "reporting_month",
 }
@@ -120,7 +120,7 @@ def _classify_rows(
     rules = [
         "WHEN nullif(trim(record.loan_id), '') IS NULL THEN 'invalid_loan_id'",
         "WHEN conflicts.loan_id IS NOT NULL THEN 'conflicting_key'",
-        f"WHEN record.{_REQUIRED_MONTH[table]} IS NULL OR {invalid_month} "
+        f"WHEN record.{MONTH_COLUMNS[table]} IS NULL OR {invalid_month} "
         "THEN 'invalid_month'",
     ]
     parameters = []
@@ -228,18 +228,22 @@ def _output_file(table: str, kind: str) -> Path:
     return Path("quarantine", name) if kind == "quarantined" else Path(name)
 
 
-def _read_completed_validation(
-    output_dir: Path, identity: dict[str, Any]
-) -> dict[str, Any]:
-    error_message = (
-        f"Cannot reuse {output_dir}. Its quality manifest or Parquet files differ "
-        "from this run. Choose a new --output-dir."
-    )
+def read_validation_manifest(output_dir: Path) -> dict[str, Any]:
+    """Load a completed validation manifest and check all Parquet checksums."""
+    error_message = f"Validation output is incomplete or invalid in {output_dir}"
     try:
         manifest = json.loads(
             (output_dir / "manifest.json").read_text(encoding="utf-8")
         )
-        if any(manifest[key] != value for key, value in identity.items()):
+        if manifest["manifest_version"] != 1 or not all(
+            isinstance(manifest[key], str)
+            for key in (
+                "input_manifest_sha256",
+                "schema_version",
+                "schema_sha256",
+                "archive_sha256",
+            )
+        ):
             raise ValueError(error_message)
         for table in _KEYS:
             files = manifest["tables"][table]["files"]
@@ -251,4 +255,22 @@ def _read_completed_validation(
                     raise ValueError(error_message)
     except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(error_message) from error
+    return manifest
+
+
+def _read_completed_validation(
+    output_dir: Path, identity: dict[str, Any]
+) -> dict[str, Any]:
+    error_message = (
+        f"Cannot reuse {output_dir}. Its quality manifest or Parquet files differ "
+        "from this run. Choose a new --output-dir."
+    )
+    try:
+        manifest = read_validation_manifest(output_dir)
+    except ValueError as error:
+        raise ValueError(error_message) from error
+    if any(
+        key not in manifest or manifest[key] != value for key, value in identity.items()
+    ):
+        raise ValueError(error_message)
     return manifest

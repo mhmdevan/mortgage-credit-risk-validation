@@ -17,7 +17,6 @@ uv run --locked credit-risk demo
 
 The demo reads the two synthetic CSVs in `tests/fixtures/` and prints their
 record counts as JSON. It exercises the installed CLI and fixture files.
-The data ingestion, labeling, and modeling commands are future milestones.
 
 ## Run the checks
 
@@ -75,3 +74,31 @@ Keep the archive, extracted files, and loan-level outputs in the ignored
 `data/`, `artifacts/`, or `reports/local/` directories. Public research results
 use noncommercial aggregates that comply with the [dataset terms](https://capitalmarkets.freddiemac.com/crt/docs/pdfs/fre_terms_conditions_sflld.pdf)
 and prevent reconstruction of loan records or identification of individuals.
+
+## Ingest the 2018 sample
+
+Place the downloaded ZIP at `data/raw/freddie_mac/sample_2018.zip` and run
+from the repository root.
+
+```bat
+uv run --locked credit-risk ingest
+```
+
+Ingestion checks the two archive members against the Release 48 schema and
+verifies that the origination table contains 50,000 rows. It publishes these
+files together in `data/processed/` when both tables are ready.
+
+- `origination.parquet` contains the typed origination records.
+- `performance_monthly.parquet` contains the typed monthly records.
+- `manifest.json` records the archive and member SHA-256 hashes, schema
+  version, output hashes, and row counts.
+
+Use `--dataset-release`, `--performance-cutoff`, and `--downloaded-at` when
+you have the download's provenance. Missing values are stored as JSON null.
+The guide release and schema version are always recorded. The timestamp
+must include a time-zone offset, for example `2026-12-14T00:00:00Z`.
+
+A repeat with identical input and metadata verifies the saved Parquet
+checksums and reuses the output. Use `--output-dir` to choose a separate
+directory for another input or provenance record. Use `--archive` to point
+to a sample ZIP in a different location.

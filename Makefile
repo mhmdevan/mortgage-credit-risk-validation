@@ -1,4 +1,4 @@
-.PHONY: sync lint test demo
+.PHONY: sync lint test demo validate-data
 
 sync:
 	uv sync --locked
@@ -12,3 +12,6 @@ test:
 
 demo:
 	uv run --locked credit-risk demo
+
+validate-data:
+	uv run --locked credit-risk validate-data

@@ -180,9 +180,34 @@ def _write_tables(
                 "source_member": member.filename,
                 "rows": rows,
                 "file": parquet.name,
-                "sha256": _file_sha256(parquet),
+                "sha256": file_sha256(parquet),
             }
     return tables, member_hashes
+
+
+def read_ingestion_manifest(output_dir: Path) -> dict[str, Any]:
+    """Load a completed ingestion manifest and verify both Parquet checksums."""
+    error_message = f"Ingestion output is incomplete or invalid in {output_dir}"
+    try:
+        manifest = json.loads((output_dir / _MANIFEST_NAME).read_text(encoding="utf-8"))
+        if manifest["manifest_version"] != 1 or not all(
+            isinstance(manifest[key], str)
+            for key in ("schema_version", "schema_sha256", "archive_sha256")
+        ):
+            raise ValueError(error_message)
+        for table in _TABLES:
+            parquet = output_dir / f"{table}.parquet"
+            saved = manifest["tables"][table]
+            if (
+                saved["file"] != parquet.name
+                or saved["rows"] < 1
+                or saved["sha256"] != file_sha256(parquet)
+                or saved["source_member"] not in manifest["member_sha256"]
+            ):
+                raise ValueError(error_message)
+    except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(error_message) from error
+    return manifest
 
 
 def _read_completed_output(output_dir: Path, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -191,25 +216,18 @@ def _read_completed_output(output_dir: Path, inputs: dict[str, Any]) -> dict[str
         "Choose a new --output-dir."
     )
     try:
-        manifest = json.loads((output_dir / _MANIFEST_NAME).read_text(encoding="utf-8"))
-        if any(manifest[key] != value for key, value in inputs.items()):
-            raise ValueError(error_message)
-        for table in _TABLES:
-            parquet = output_dir / f"{table}.parquet"
-            saved = manifest["tables"][table]
-            if (
-                saved["file"] != parquet.name
-                or saved["rows"] < 1
-                or saved["sha256"] != _file_sha256(parquet)
-                or saved["source_member"] not in manifest["member_sha256"]
-            ):
-                raise ValueError(error_message)
-    except (KeyError, OSError, TypeError, json.JSONDecodeError) as error:
+        manifest = read_ingestion_manifest(output_dir)
+    except ValueError as error:
         raise ValueError(error_message) from error
+    if any(
+        key not in manifest or manifest[key] != value for key, value in inputs.items()
+    ):
+        raise ValueError(error_message)
     return manifest
 
 
-def _file_sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
+    """Calculate a file's SHA-256 without loading it into memory."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 

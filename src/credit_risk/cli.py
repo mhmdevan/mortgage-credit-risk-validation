@@ -8,8 +8,10 @@ from pathlib import Path
 from zipfile import BadZipFile
 from zlib import error as ZlibError
 
+import duckdb
 import yaml
 
+from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
 
 
@@ -67,6 +69,22 @@ def main(argv: list[str] | None = None) -> int:
         type=datetime.fromisoformat,
         help="Download timestamp in ISO 8601 format with a time-zone offset.",
     )
+    validate = commands.add_parser(
+        "validate-data",
+        help="Check ingested rows and quarantine data-quality failures.",
+    )
+    validate.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/processed"),
+        help="Directory produced by ingest (default: data/processed).",
+    )
+    validate.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory for validated tables and quarantine (default: data/validated).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -80,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.fixture_dir / "performance_monthly.csv"
                 ),
             }
-        else:
+        elif args.command == "ingest":
             manifest = ingest_freddie_mac_archive(
                 args.archive,
                 args.output_dir,
@@ -97,6 +115,19 @@ def main(argv: list[str] | None = None) -> int:
                     "rows"
                 ],
             }
+        else:
+            manifest = validate_freddie_mac_data(args.input_dir, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "tables": {
+                    table: {
+                        key: value for key, value in stats.items() if key != "files"
+                    }
+                    for table, stats in manifest["tables"].items()
+                },
+            }
+    except duckdb.Error as error:
+        parser.exit(1, f"{parser.prog}: {str(error).splitlines()[0]}\n")
     except (
         OSError,
         ValueError,
@@ -107,5 +138,5 @@ def main(argv: list[str] | None = None) -> int:
     ) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
-    print(json.dumps(summary, indent=2))
+    print(json.dumps(summary, indent=2, sort_keys=True))
     return 0

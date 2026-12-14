@@ -102,3 +102,28 @@ A repeat with identical input and metadata verifies the saved Parquet
 checksums and reuses the output. Use `--output-dir` to choose a separate
 directory for another input or provenance record. Use `--archive` to point
 to a sample ZIP in a different location.
+
+## Validate ingested data
+
+Run the quality checks on the tables already in `data/processed/`.
+
+```bat
+uv run --locked credit-risk validate-data
+```
+
+The command verifies the ingestion manifest, Parquet hashes, schema, and row
+counts. It compares all typed columns to keep one copy of each identical row.
+The origination key is `loan_id`. The performance key is
+`(loan_id, reporting_month)`. All distinct rows for a conflicting key go to
+quarantine.
+
+Each quarantined row has a primary reason. The checks cover blank identifiers,
+conflicting keys, invalid month dates, undocumented delinquency or zero-balance
+codes, and performance rows whose loan has no accepted origination record.
+Freddie Mac's `XX` delinquency marker and blank optional values are preserved.
+
+The command publishes two accepted tables and two `quarantine/` tables under
+`data/validated/`. Its manifest links them to the ingestion run and accounts
+for every input row as accepted, quarantined, or an exact duplicate removed.
+It prints the counts and quarantine reasons to the terminal. Use `--input-dir`
+or `--output-dir` to select other run directories.

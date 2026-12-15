@@ -17,7 +17,6 @@ uv run --locked credit-risk demo
 
 The demo reads the two synthetic CSVs in `tests/fixtures/` and prints their
 record counts as JSON. It exercises the installed CLI and fixture files.
-The data ingestion, labeling, and modeling commands are future milestones.
 
 ## Run the checks
 
@@ -44,5 +43,111 @@ historical decision point is the end of that month.
 - `SYN000000001` first reaches status `03` at month 12. `SYN000000009` has
   status `XX` and incomplete follow-up.
 
-Keep real input files in `data/`, model artifacts in `artifacts/`, and
-private run reports in `reports/local/`. These paths are ignored by Git.
+## Freddie Mac data source
+
+The [source contract](source.yaml) records the 2018 annual sample of Freddie
+Mac's Single-Family Loan-Level Dataset. Its file naming and format reference
+is the [October 2026 General User Guide, Release 48](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf).
+
+1. Open the [dataset page](https://www.freddiemac.com/research/datasets/sf-loanlevel-dataset),
+   select **Access Historical Data**, and sign in to Clarity Data Intelligence.
+2. In **SFLLD Data Download**, choose the **2018 sample** and save the ZIP as
+   `data/raw/freddie_mac/sample_2018.zip`.
+3. Verify that the ZIP contains `sample_orig_2018.txt` and `sample_perf_2018.txt`.
+   Record the release and published performance cutoff from the [release notes](https://www.freddiemac.com/fmac-resources/research/pdf/release_notes.pdf),
+   the UTC download time, and SHA-256 hashes for the archive and both members.
+
+Until an authenticated download is verified, use the synthetic CSVs above
+for local demos and CI. The fixtures use the normalized table layout. The
+Freddie Mac text files are headerless and pipe-delimited.
+
+The [Release 48 schema](src/credit_risk/schemas/freddie_mac_standard_48.yaml)
+records the 31 origination columns and 35 performance columns in file order.
+Use `credit_risk.freddie_mac.read_freddie_mac_file(connection, path, table)`
+with an open DuckDB connection, a path to an extracted text file, and table
+`origination` or `performance_monthly`. The reader returns a DuckDB relation
+with month fields represented as first-of-month dates and identifiers and
+status codes represented as strings. Empty fields become NULL. Published
+markers such as `9999` and `XX` remain available for data-quality checks.
+
+Keep the archive, extracted files, and loan-level outputs in the ignored
+`data/`, `artifacts/`, or `reports/local/` directories. Public research results
+use noncommercial aggregates that comply with the [dataset terms](https://capitalmarkets.freddiemac.com/crt/docs/pdfs/fre_terms_conditions_sflld.pdf)
+and prevent reconstruction of loan records or identification of individuals.
+
+## Ingest the 2018 sample
+
+Place the downloaded ZIP at `data/raw/freddie_mac/sample_2018.zip` and run
+from the repository root.
+
+```bat
+uv run --locked credit-risk ingest
+```
+
+Ingestion checks the two archive members against the Release 48 schema and
+verifies that the origination table contains 50,000 rows. It publishes these
+files together in `data/processed/` when both tables are ready.
+
+- `origination.parquet` contains the typed origination records.
+- `performance_monthly.parquet` contains the typed monthly records.
+- `manifest.json` records the archive and member SHA-256 hashes, schema
+  version, output hashes, and row counts.
+
+Use `--dataset-release`, `--performance-cutoff`, and `--downloaded-at` when
+you have the download's provenance. Missing values are stored as JSON null.
+The guide release and schema version are always recorded. The timestamp
+must include a time-zone offset, for example `2026-12-14T00:00:00Z`.
+
+A repeat with identical input and metadata verifies the saved Parquet
+checksums and reuses the output. Use `--output-dir` to choose a separate
+directory for another input or provenance record. Use `--archive` to point
+to a sample ZIP in a different location.
+
+## Validate ingested data
+
+Run the quality checks on the tables already in `data/processed/`.
+
+```bat
+uv run --locked credit-risk validate-data
+```
+
+The command verifies the ingestion manifest, Parquet hashes, schema, and row
+counts. It compares all typed columns to keep one copy of each identical row.
+The origination key is `loan_id`. The performance key is
+`(loan_id, reporting_month)`. All distinct rows for a conflicting key go to
+quarantine.
+
+Each quarantined row has a primary reason. The checks cover blank identifiers,
+conflicting keys, invalid month dates, undocumented delinquency or zero-balance
+codes, and performance rows whose loan has no accepted origination record.
+Freddie Mac's `XX` delinquency marker and blank optional values are preserved.
+
+The command publishes two accepted tables and two `quarantine/` tables under
+`data/validated/`. Its manifest links them to the ingestion run and accounts
+for every input row as accepted, quarantined, or an exact duplicate removed.
+It prints the counts and quarantine reasons to the terminal. Use `--input-dir`
+or `--output-dir` to select other run directories.
+
+## Report data quality
+
+Use the completed ingestion and validation outputs to generate the report.
+
+```bat
+uv run --locked credit-risk report-data-quality
+```
+
+The command publishes `data_quality.json` and `data_quality.csv` together
+under `reports/local/data_quality/`. Both contain counts for each source file
+and month, including exact duplicates removed and quarantine reasons. The
+origination partitions use the first payment month and the performance
+partitions use the reporting month. The empty month bucket accounts for
+records with a missing or invalid partition month.
+
+Profiles of the accepted rows record distinct loans, date coverage,
+missingness, and selected code distributions. Missingness counts SQL nulls
+and the schema's documented missing-value codes separately. The combined
+rate uses accepted rows as the denominator.
+
+The JSON report records the input and validation manifest hashes. The CSV
+uses one row per metric, with file and month scopes for filtering. Use
+`--input-dir`, `--validated-dir`, or `--output-dir` to select other run paths.

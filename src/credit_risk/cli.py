@@ -3,7 +3,17 @@
 import argparse
 import csv
 import json
+from datetime import date, datetime
 from pathlib import Path
+from zipfile import BadZipFile
+from zlib import error as ZlibError
+
+import duckdb
+import yaml
+
+from credit_risk.data_quality import validate_freddie_mac_data
+from credit_risk.ingestion import ingest_freddie_mac_archive
+from credit_risk.quality_report import write_quality_report
 
 
 def _count_csv_records(path: Path) -> int:
@@ -21,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="credit-risk",
         description="Mortgage delinquency model development and validation.",
     )
-    commands = parser.add_subparsers(required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="Summarize the synthetic CSV fixture.")
     demo.add_argument(
         "--fixture-dir",
@@ -29,20 +39,147 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("tests/fixtures"),
         help="Directory containing the synthetic CSVs (default: tests/fixtures).",
     )
+    ingest = commands.add_parser(
+        "ingest", help="Convert a Freddie Mac sample ZIP to Parquet."
+    )
+    ingest.add_argument(
+        "--archive", type=Path, help="Override the ZIP path in the source contract."
+    )
+    ingest.add_argument(
+        "--source-config",
+        type=Path,
+        default=Path("source.yaml"),
+        help="Freddie Mac source contract (default: source.yaml).",
+    )
+    ingest.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/processed"),
+        help="Directory for the tables and manifest (default: data/processed).",
+    )
+    ingest.add_argument(
+        "--dataset-release", type=int, help="Release number shown in Clarity."
+    )
+    ingest.add_argument(
+        "--performance-cutoff",
+        type=date.fromisoformat,
+        help="Published performance cutoff in YYYY-MM-DD format.",
+    )
+    ingest.add_argument(
+        "--downloaded-at",
+        type=datetime.fromisoformat,
+        help="Download timestamp in ISO 8601 format with a time-zone offset.",
+    )
+    validate = commands.add_parser(
+        "validate-data",
+        help="Check ingested rows and quarantine data-quality failures.",
+    )
+    validate.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/processed"),
+        help="Directory produced by ingest (default: data/processed).",
+    )
+    validate.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory for validated tables and quarantine (default: data/validated).",
+    )
+    report = commands.add_parser(
+        "report-data-quality", help="Summarize validated data in JSON and CSV."
+    )
+    report.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/processed"),
+        help="Directory produced by ingest (default: data/processed).",
+    )
+    report.add_argument(
+        "--validated-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    report.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/local/data_quality"),
+        help="Directory for the report bundle (default: reports/local/data_quality).",
+    )
     args = parser.parse_args(argv)
 
     try:
-        summary = {
-            "dataset": "synthetic",
-            "origination_rows": _count_csv_records(
-                args.fixture_dir / "origination.csv"
-            ),
-            "performance_monthly_rows": _count_csv_records(
-                args.fixture_dir / "performance_monthly.csv"
-            ),
-        }
-    except (OSError, ValueError, csv.Error) as error:
+        if args.command == "demo":
+            summary = {
+                "dataset": "synthetic",
+                "origination_rows": _count_csv_records(
+                    args.fixture_dir / "origination.csv"
+                ),
+                "performance_monthly_rows": _count_csv_records(
+                    args.fixture_dir / "performance_monthly.csv"
+                ),
+            }
+        elif args.command == "ingest":
+            manifest = ingest_freddie_mac_archive(
+                args.archive,
+                args.output_dir,
+                args.source_config,
+                dataset_release=args.dataset_release,
+                performance_cutoff=args.performance_cutoff,
+                downloaded_at=args.downloaded_at,
+            )
+            summary = {
+                "archive_sha256": manifest["archive_sha256"],
+                "manifest": str(args.output_dir / "manifest.json"),
+                "origination_rows": manifest["tables"]["origination"]["rows"],
+                "performance_monthly_rows": manifest["tables"]["performance_monthly"][
+                    "rows"
+                ],
+            }
+        elif args.command == "validate-data":
+            manifest = validate_freddie_mac_data(args.input_dir, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "tables": {
+                    table: {
+                        key: value for key, value in stats.items() if key != "files"
+                    }
+                    for table, stats in manifest["tables"].items()
+                },
+            }
+        else:
+            quality_report = write_quality_report(
+                args.input_dir, args.validated_dir, args.output_dir
+            )
+            metrics = (
+                "input_rows",
+                "accepted_rows",
+                "quarantined_rows",
+                "exact_duplicates_removed",
+                "distinct_loans",
+                "first_month",
+                "last_month",
+            )
+            summary = {
+                "csv": str(args.output_dir / "data_quality.csv"),
+                "json": str(args.output_dir / "data_quality.json"),
+                "tables": {
+                    table: {key: stats["total"][key] for key in metrics}
+                    for table, stats in quality_report["tables"].items()
+                },
+            }
+    except duckdb.Error as error:
+        parser.exit(1, f"{parser.prog}: {str(error).splitlines()[0]}\n")
+    except (
+        OSError,
+        ValueError,
+        csv.Error,
+        BadZipFile,
+        ZlibError,
+        yaml.YAMLError,
+    ) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
-    print(json.dumps(summary, indent=2))
+    print(json.dumps(summary, indent=2, sort_keys=True))
     return 0

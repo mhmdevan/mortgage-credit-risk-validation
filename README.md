@@ -151,3 +151,38 @@ rate uses accepted rows as the denominator.
 The JSON report records the input and validation manifest hashes. The CSV
 uses one row per metric, with file and month scopes for filtering. Use
 `--input-dir`, `--validated-dir`, or `--output-dir` to select other run paths.
+
+## Build decision snapshots
+
+Build the cohort from the existing `data/validated/` bundle.
+
+```bat
+uv run --locked credit-risk build-snapshots
+```
+
+For each accepted origination, consider the first observed reporting month
+from the first scheduled payment month through two calendar months later,
+inclusive. A verified first report qualifies when the loan is active and
+has status `00` (current or less than 30 days delinquent). The observation
+month of an identifiable quarantined report takes its place in the same
+ordering. [Freddie Mac User Guide](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf)
+
+An accepted zero-balance code or effective month is evidence of termination.
+Eligibility uses that evidence once the reporting month and effective month
+are both at or before the candidate. A missing effective month defaults to the
+reporting month. Each month key is stored as the first day of that month.
+`as_of_month` represents the decision at the end of the selected month.
+
+The command saves the following files together in `data/snapshots/`.
+
+| File | Contents |
+| --- | --- |
+| `snapshots.parquet` | One row per eligible loan with `loan_id`, `as_of_month`, and `first_payment_month`. |
+| `eligibility.parquet` | One row per accepted origination with `candidate_month`, `candidate_status`, any termination known by that month, and the primary `exclusion_reason`. |
+| `manifest.json` | Validation manifest hash, versioned eligibility rules, output hashes, and counts by decision and exclusion reason. |
+
+The first applicable reason wins in the order `no_report_in_window`,
+`quarantined_first_report`, `terminated_by_snapshot`, `unknown_delinquency`
+(blank or `XX`), and `not_current`.
+Eligible rows have a null reason. Repeating a run verifies and reuses the saved
+bundle. Use `--input-dir` or `--output-dir` for a different bundle.

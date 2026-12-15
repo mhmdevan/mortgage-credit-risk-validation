@@ -14,6 +14,7 @@ import yaml
 from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
 from credit_risk.quality_report import write_quality_report
+from credit_risk.snapshots import build_freddie_mac_snapshots
 
 
 def _count_csv_records(path: Path) -> int:
@@ -107,6 +108,21 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("reports/local/data_quality"),
         help="Directory for the report bundle (default: reports/local/data_quality).",
     )
+    snapshots = commands.add_parser(
+        "build-snapshots", help="Select the Freddie Mac early-life decision cohort."
+    )
+    snapshots.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    snapshots.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/snapshots"),
+        help="Directory for the cohort and eligibility audit (default: data/snapshots).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -148,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
                     for table, stats in manifest["tables"].items()
                 },
             }
-        else:
+        elif args.command == "report-data-quality":
             quality_report = write_quality_report(
                 args.input_dir, args.validated_dir, args.output_dir
             )
@@ -168,6 +184,15 @@ def main(argv: list[str] | None = None) -> int:
                     table: {key: stats["total"][key] for key in metrics}
                     for table, stats in quality_report["tables"].items()
                 },
+            }
+        else:
+            manifest = build_freddie_mac_snapshots(args.input_dir, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "input_loans": manifest["input_loans"],
+                "eligible_loans": manifest["eligible_loans"],
+                "excluded_loans": manifest["excluded_loans"],
+                "exclusion_reasons": manifest["exclusion_reasons"],
             }
     except duckdb.Error as error:
         parser.exit(1, f"{parser.prog}: {str(error).splitlines()[0]}\n")

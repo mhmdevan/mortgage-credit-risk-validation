@@ -1,3 +1,4 @@
+import csv
 import json
 from datetime import date
 from pathlib import Path
@@ -218,3 +219,74 @@ def test_outcomes_reject_snapshots_from_a_different_validation_run(
     with pytest.raises(ValueError, match="refer to different runs"):
         build_freddie_mac_outcomes(data / "validated", snapshots, output)
     assert not output.exists()
+
+
+def test_outcome_audit_exports_blind_cases_and_compares_manual_review(
+    cohort_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = cohort_project / "data"
+    outcomes = data / "outcomes"
+    build_freddie_mac_outcomes(data / "validated", data / "snapshots", outcomes)
+    output = tmp_path / "audit"
+    command = [
+        "audit-outcomes",
+        "--input-dir",
+        str(data / "validated"),
+        "--outcomes-dir",
+        str(outcomes),
+        "--output-dir",
+        str(output),
+    ]
+    assert main(command) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["sample_labels"] == {"positive": 4, "negative": 5, "unknown": 9}
+    assert prepared["ra_labels"] == {"positive": 5, "negative": 5, "unknown": 8}
+    assert prepared["labels_changed"] == 1
+    assert prepared["earlier_event_months"] == 0
+    assert main(command) == 0
+    assert json.loads(capsys.readouterr().out) == prepared
+
+    def rows(name: str) -> list[dict[str, str]]:
+        with (output / name).open(encoding="utf-8", newline="") as stream:
+            return list(csv.DictReader(stream))
+
+    cases = rows("review_template.csv")
+    key = {row["case_id"]: row for row in rows("review_key.csv")}
+    assert all(not case["reviewed_label"] and "loan_id" not in case for case in cases)
+    assert {row["record_state"] for row in rows("monthly_paths.csv")} == {
+        "accepted",
+        "missing",
+        "quarantined",
+    }
+    assert all(
+        row["reporting_month"] <= "2019-11-01" for row in rows("monthly_paths.csv")
+    )
+    changes = [
+        row
+        for row in rows("outcome_sensitivity.csv")
+        if row["cohort"] == "all" and row["primary_label"] != row["ra_label"]
+    ]
+    assert [
+        (row["primary_label"], row["ra_label"], row["loans"]) for row in changes
+    ] == [("unknown", "1", "1")]
+
+    correct, incorrect = cases[:2]
+    correct["reviewed_label"] = key[correct["case_id"]]["expected_label"]
+    correct["reviewed_event_month"] = key[correct["case_id"]]["expected_event_month"]
+    incorrect["reviewed_label"] = (
+        "0" if key[incorrect["case_id"]]["expected_label"] == "unknown" else "unknown"
+    )
+    reviewed = output / "reviewed.csv"
+    with reviewed.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(cases[0]))
+        writer.writeheader()
+        writer.writerows(cases)
+    assert main([*command, "--reviewed-csv", str(reviewed)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "selected_cases": 18,
+        "reviewed_cases": 2,
+        "pending_cases": 16,
+        "agreements": 1,
+        "disagreements": 1,
+        "disagreeing_case_ids": [incorrect["case_id"]],
+    }

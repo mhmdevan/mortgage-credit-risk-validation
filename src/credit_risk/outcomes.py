@@ -240,21 +240,18 @@ def _write_outcomes(
     }
 
 
-def _read_completed_outcomes(
-    output_dir: Path, identity: dict[str, Any]
-) -> dict[str, Any]:
-    error_message = (
-        f"Cannot reuse {output_dir}. Its outcome manifest or Parquet file differs "
-        "from this run. Choose a new --output-dir."
-    )
+def read_outcome_manifest(output_dir: Path) -> dict[str, Any]:
+    """Load a completed outcome bundle and check the Parquet checksum."""
+    error_message = f"Outcome output is incomplete or invalid in {output_dir}"
     try:
         manifest = json.loads(
             (output_dir / "manifest.json").read_text(encoding="utf-8")
         )
         if (
-            any(manifest[key] != value for key, value in identity.items())
-            or sum(manifest["label_counts"].values()) != identity["input_snapshots"]
-            or sum(manifest["outcome_reasons"].values()) != identity["input_snapshots"]
+            manifest["manifest_version"] != 1
+            or manifest["outcome_rules_version"] != 1
+            or sum(manifest["label_counts"].values()) != manifest["input_snapshots"]
+            or sum(manifest["outcome_reasons"].values()) != manifest["input_snapshots"]
             or manifest["files"][_OUTCOMES_FILE]
             != file_sha256(output_dir / _OUTCOMES_FILE)
         ):
@@ -268,4 +265,22 @@ def _read_completed_outcomes(
         json.JSONDecodeError,
     ) as error:
         raise ValueError(error_message) from error
+    return manifest
+
+
+def _read_completed_outcomes(
+    output_dir: Path, identity: dict[str, Any]
+) -> dict[str, Any]:
+    error_message = (
+        f"Cannot reuse {output_dir}. Its outcome manifest or Parquet file differs "
+        "from this run. Choose a new --output-dir."
+    )
+    try:
+        manifest = read_outcome_manifest(output_dir)
+    except ValueError as error:
+        raise ValueError(error_message) from error
+    if any(
+        key not in manifest or manifest[key] != value for key, value in identity.items()
+    ):
+        raise ValueError(error_message)
     return manifest

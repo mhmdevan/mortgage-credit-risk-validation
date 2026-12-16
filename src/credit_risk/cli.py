@@ -13,6 +13,7 @@ import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
+from credit_risk.outcomes import build_freddie_mac_outcomes
 from credit_risk.quality_report import write_quality_report
 from credit_risk.snapshots import build_freddie_mac_snapshots
 
@@ -123,6 +124,32 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("data/snapshots"),
         help="Directory for the cohort and eligibility audit (default: data/snapshots).",
     )
+    outcomes = commands.add_parser(
+        "build-outcomes", help="Label 12-month delinquency for eligible snapshots."
+    )
+    outcomes.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    outcomes.add_argument(
+        "--snapshots-dir",
+        type=Path,
+        default=Path("data/snapshots"),
+        help="Directory produced by build-snapshots (default: data/snapshots).",
+    )
+    outcomes.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/outcomes"),
+        help="Directory for the outcomes and manifest (default: data/outcomes).",
+    )
+    outcomes.add_argument(
+        "--performance-cutoff",
+        type=date.fromisoformat,
+        help="Performance cutoff in YYYY-MM-DD format (default: last accepted report month).",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -185,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                     for table, stats in quality_report["tables"].items()
                 },
             }
-        else:
+        elif args.command == "build-snapshots":
             manifest = build_freddie_mac_snapshots(args.input_dir, args.output_dir)
             summary = {
                 "manifest": str(args.output_dir / "manifest.json"),
@@ -193,6 +220,24 @@ def main(argv: list[str] | None = None) -> int:
                 "eligible_loans": manifest["eligible_loans"],
                 "excluded_loans": manifest["excluded_loans"],
                 "exclusion_reasons": manifest["exclusion_reasons"],
+            }
+        else:
+            manifest = build_freddie_mac_outcomes(
+                args.input_dir,
+                args.snapshots_dir,
+                args.output_dir,
+                performance_cutoff=args.performance_cutoff,
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "input_snapshots": manifest["input_snapshots"],
+                "performance_cutoff_month": manifest["performance_cutoff_month"],
+                "cutoff_source": manifest["cutoff_source"],
+                "mature_snapshots": manifest["mature_snapshots"],
+                "label_counts": manifest["label_counts"],
+                "outcome_reasons": manifest["outcome_reasons"],
+                "events_in_termination_month": manifest["events_in_termination_month"],
+                "reo_snapshots": manifest["reo_snapshots"],
             }
     except duckdb.Error as error:
         parser.exit(1, f"{parser.prog}: {str(error).splitlines()[0]}\n")

@@ -186,3 +186,44 @@ The first applicable reason wins in the order `no_report_in_window`,
 (blank or `XX`), and `not_current`.
 Eligible rows have a null reason. Repeating a run verifies and reuses the saved
 bundle. Use `--input-dir` or `--output-dir` for a different bundle.
+
+## Build 12-month outcomes
+
+Use the completed `data/validated/` and `data/snapshots/` bundles from the
+same run.
+
+```bat
+uv run --locked credit-risk build-outcomes
+```
+
+For each snapshot month `t0`, the outcome window starts at `t0+1` and ends at
+`t0+12`, inclusive. The cutoff defaults to the latest accepted reporting
+month across the validation bundle. Supply `--performance-cutoff YYYY-MM-DD`
+for a known cutoff or an earlier analysis month. `horizon_mature` records
+whether the full calendar window has elapsed by that cutoff, independently
+of whether an individual loan has a known outcome.
+
+| Label | Rule |
+| --- | --- |
+| `1` | An accepted numeric status of `03` or higher is recorded inside the window and by termination. An observed event remains positive when another follow-up month is missing or unreadable. |
+| `0` | Twelve months have accepted numeric status and no event, or a voluntary payoff (`01`) is confirmed with accepted numeric status in every calendar month through the effective exit month. |
+| `NULL` | Follow-up leaves the outcome unknown. The primary reason identifies a gap, unreadable status, unresolved exit, REO status, or an immature horizon. |
+
+An exit enters the calculation once both its reporting and effective months
+are at or before the earlier of the horizon end and performance cutoff. The
+earliest effective exit ends follow-up, with the reporting month used when the
+effective month is blank.
+Conflicting codes for that exit leave its reason unconfirmed. The output
+flags events recorded in the effective termination month and records the first
+`RA` month independently. [Freddie Mac User Guide](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf)
+
+The command publishes `outcomes.parquet` and `manifest.json` under
+`data/outcomes/`. The Parquet contains one row per eligible snapshot with
+its `label`, `outcome_reason`, `event_month`, and follow-up counts.
+`at_risk_months` spans the observable calendar months through the horizon or
+an earlier termination. `followup_months` counts accepted reports in that
+span and `known_status_months` counts reports with numeric status. Month
+keys use the first day of the month. The manifest includes both input hashes,
+the cutoff source, outcome counts and monthly coverage. The same inputs and
+cutoff reuse the verified bundle. Use `--input-dir`, `--snapshots-dir`, or
+`--output-dir` to select other run directories.

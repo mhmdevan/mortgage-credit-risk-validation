@@ -12,7 +12,7 @@ from credit_risk.freddie_mac import load_freddie_mac_schema
 from credit_risk.ingestion import file_sha256
 
 _ELIGIBILITY_FILE = "eligibility.parquet"
-_SNAPSHOTS_FILE = "snapshots.parquet"
+SNAPSHOTS_FILE = "snapshots.parquet"
 
 
 def build_freddie_mac_snapshots(input_dir: Path, output_dir: Path) -> dict[str, Any]:
@@ -163,7 +163,7 @@ def _write_snapshots(
     files = {}
     for name, relation in (
         (_ELIGIBILITY_FILE, eligibility),
-        (_SNAPSHOTS_FILE, snapshots),
+        (SNAPSHOTS_FILE, snapshots),
     ):
         path = staged / name
         relation.write_parquet(str(path), compression="zstd")
@@ -177,6 +177,32 @@ def _write_snapshots(
     }
 
 
+def read_snapshot_manifest(output_dir: Path) -> dict[str, Any]:
+    """Load a completed snapshot manifest and verify the Parquet checksums."""
+    error_message = f"Snapshot output is incomplete or invalid in {output_dir}"
+    try:
+        manifest = json.loads(
+            (output_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        reasons = manifest["exclusion_reasons"]
+        excluded = manifest["excluded_loans"]
+        if (
+            manifest["manifest_version"] != 1
+            or manifest["eligibility_rules_version"] != 1
+            or manifest["eligible_loans"] + excluded != manifest["input_loans"]
+            or not isinstance(reasons, dict)
+            or sum(reasons.values()) != excluded
+            or any(
+                manifest["files"][name] != file_sha256(output_dir / name)
+                for name in (_ELIGIBILITY_FILE, SNAPSHOTS_FILE)
+            )
+        ):
+            raise ValueError(error_message)
+    except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(error_message) from error
+    return manifest
+
+
 def _read_completed_snapshots(
     output_dir: Path, identity: dict[str, Any]
 ) -> dict[str, Any]:
@@ -185,22 +211,9 @@ def _read_completed_snapshots(
         "from this run. Choose a new --output-dir."
     )
     try:
-        manifest = json.loads(
-            (output_dir / "manifest.json").read_text(encoding="utf-8")
-        )
-        reasons = manifest["exclusion_reasons"]
-        excluded = manifest["excluded_loans"]
-        if (
-            any(manifest[key] != value for key, value in identity.items())
-            or manifest["eligible_loans"] + excluded != identity["input_loans"]
-            or not isinstance(reasons, dict)
-            or sum(reasons.values()) != excluded
-            or any(
-                manifest["files"][name] != file_sha256(output_dir / name)
-                for name in (_ELIGIBILITY_FILE, _SNAPSHOTS_FILE)
-            )
-        ):
-            raise ValueError(error_message)
-    except (KeyError, OSError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+        manifest = read_snapshot_manifest(output_dir)
+    except ValueError as error:
         raise ValueError(error_message) from error
+    if any(manifest.get(key) != value for key, value in identity.items()):
+        raise ValueError(error_message)
     return manifest

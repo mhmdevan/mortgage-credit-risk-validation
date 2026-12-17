@@ -12,6 +12,7 @@ import duckdb
 import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
+from credit_risk.features import build_development_inputs
 from credit_risk.ingestion import ingest_freddie_mac_archive
 from credit_risk.outcome_audit import compare_outcome_review, prepare_outcome_audit
 from credit_risk.outcomes import build_freddie_mac_outcomes, read_outcome_manifest
@@ -208,6 +209,16 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("data/splits"),
         help="New directory for the temporal split bundle.",
     )
+    features = commands.add_parser(
+        "build-features", help="Build point-in-time predictors for a development split."
+    )
+    features.add_argument("--validated-dir", type=Path, default=Path("data/validated"))
+    features.add_argument("--snapshots-dir", type=Path, default=Path("data/snapshots"))
+    features.add_argument("--split-dir", type=Path, default=Path("data/splits"))
+    features.add_argument(
+        "--split", choices=("train", "tune", "calibration"), default="train"
+    )
+    features.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -316,6 +327,21 @@ def main(argv: list[str] | None = None) -> int:
                 "assignment_sha256": manifest["assignment_sha256"],
                 "outside_windows_rows": manifest["outside_windows_rows"],
                 "split_counts": manifest["split_counts"],
+            }
+        elif args.command == "build-features":
+            manifest = build_development_inputs(
+                args.validated_dir,
+                args.snapshots_dir,
+                args.split_dir,
+                args.split,
+                args.output_dir,
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "feature_schema_version": manifest["feature_schema_version"],
+                "split": manifest["split"],
+                "rows": manifest["rows"],
+                "features": manifest["features"],
             }
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)

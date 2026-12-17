@@ -1,0 +1,15 @@
+feature_schema_version: freddie_mac_origination_features_v1
+source_schema_version: freddie_mac_standard_48_v1
+source_table: origination
+features:
+  credit_score: numeric
+  original_dti: numeric
+  original_ltv: numeric
+  original_upb: numeric
+  original_interest_rate: numeric
+  original_loan_term: numeric
+  mortgage_insurance_pct: numeric
+  number_of_units: numeric
+  occupancy_status: categorical
+  property_type: categorical
+  loan_purpose: categorical

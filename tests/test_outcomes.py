@@ -39,6 +39,8 @@ def cohort_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "zero_balance_month": _month(effective_offset)
             if effective_offset is not None
             else "",
+            "current_interest_rate": "9.875" if offset > 0 else "4.25",
+            "actual_loss": "995.00" if offset > 0 else "",
         }
 
     through_month_11 = [report(offset, "02") for offset in range(1, 12)]
@@ -65,7 +67,18 @@ def cohort_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "no_followup": [],
     }
     originations = [
-        row("origination", loan_id=loan_id, first_payment_month=_month(0))
+        row(
+            "origination",
+            loan_id=loan_id,
+            first_payment_month=_month(0),
+            maturity_month=_month(360),
+            credit_score="9999" if loan_id == "event_first" else "720",
+            original_dti="999" if loan_id == "event_first" else "38",
+            original_ltv="80",
+            original_interest_rate="4.25",
+            mortgage_insurance_pct="0",
+            occupancy_status="9" if loan_id == "event_first" else "P",
+        )
         for loan_id in histories
     ]
     monthly = [
@@ -330,3 +343,118 @@ def test_split_cli_reads_cutoff_from_outcome_bundle(
     assert error.value.code == 1
     assert "Outcome horizon_mature disagrees" in capsys.readouterr().err
     assert not (tmp_path / "bad-cutoff").exists()
+
+
+def test_feature_cli_keeps_only_allowlisted_origination_predictors(
+    cohort_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = cohort_project / "data"
+    outcomes = tmp_path / "outcomes"
+    split_dir = tmp_path / "splits"
+    features = tmp_path / "features"
+    build_freddie_mac_outcomes(data / "validated", data / "snapshots", outcomes)
+    assert (
+        main(
+            [
+                "split",
+                "--snapshots",
+                str(data / "snapshots" / "snapshots.parquet"),
+                "--outcomes",
+                str(outcomes / "outcomes.parquet"),
+                "--output-dir",
+                str(split_dir),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    args = [
+        "build-features",
+        "--validated-dir",
+        str(data / "validated"),
+        "--snapshots-dir",
+        str(data / "snapshots"),
+        "--split-dir",
+        str(split_dir),
+    ]
+    assert main([*args, "--output-dir", str(features)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["rows"] == 9
+    assert summary["split"] == "train"
+
+    with duckdb.connect() as connection:
+        x = connection.read_parquet(str(features / "predictors.parquet"))
+        y = connection.read_parquet(str(features / "targets.parquet"))
+        assert x.columns == [
+            "credit_score",
+            "original_dti",
+            "original_ltv",
+            "original_upb",
+            "original_interest_rate",
+            "original_loan_term",
+            "mortgage_insurance_pct",
+            "number_of_units",
+            "occupancy_status",
+            "property_type",
+            "loan_purpose",
+        ]
+        assert y.columns == ["loan_id", "as_of_month", "label"]
+        assert y.count("*").fetchone() == x.count("*").fetchone() == (9,)
+
+        targets = y.project("loan_id, label").fetchall()
+        assert targets == sorted(targets)
+        assert targets[2] == ("event_first", 1)
+        assert x.project(
+            "credit_score, original_dti, occupancy_status, "
+            "mortgage_insurance_pct, original_interest_rate"
+        ).fetchall()[2] == (None, None, None, 0.0, 4.25)
+        assert x.project("original_interest_rate").distinct().fetchall() == [(4.25,)]
+
+        origin = connection.read_parquet(
+            str(data / "validated" / "origination.parquet")
+        )
+        performance = connection.read_parquet(
+            str(data / "validated" / "performance_monthly.parquet")
+        )
+        assert (
+            origin.filter("maturity_month > first_payment_month")
+            .count("*")
+            .fetchone()[0]
+            > 0
+        )
+        assert (
+            performance.filter(
+                "reporting_month > DATE '2018-11-01' AND actual_loss > 0"
+            )
+            .count("*")
+            .fetchone()[0]
+            > 0
+        )
+        assert (
+            "event_month"
+            in connection.read_parquet(str(outcomes / "outcomes.parquet")).columns
+        )
+
+    manifest = json.loads((features / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["feature_profile"]["credit_score"] == {
+        "null_rows": 1,
+        "distinct_non_null": 1,
+    }
+    assert manifest["files"]["predictors.parquet"] == file_sha256(
+        features / "predictors.parquet"
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--split", "oot", "--output-dir", str(tmp_path / "oot")])
+    assert error.value.code == 2
+    assert not (tmp_path / "oot").exists()
+
+    split_manifest_path = split_dir / "manifest.json"
+    split_manifest = json.loads(split_manifest_path.read_text(encoding="utf-8"))
+    split_manifest["snapshots_sha256"] = "0" * 64
+    split_manifest_path.write_text(json.dumps(split_manifest), encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        main([*args, "--output-dir", str(tmp_path / "different-run")])
+    assert error.value.code == 1
+    assert "must share one run" in capsys.readouterr().err
+    assert not (tmp_path / "different-run").exists()

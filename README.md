@@ -151,3 +151,79 @@ rate uses accepted rows as the denominator.
 The JSON report records the input and validation manifest hashes. The CSV
 uses one row per metric, with file and month scopes for filtering. Use
 `--input-dir`, `--validated-dir`, or `--output-dir` to select other run paths.
+
+## Build decision snapshots
+
+Build the cohort from the existing `data/validated/` bundle.
+
+```bat
+uv run --locked credit-risk build-snapshots
+```
+
+For each accepted origination, consider the first observed reporting month
+from the first scheduled payment month through two calendar months later,
+inclusive. A verified first report qualifies when the loan is active and
+has status `00` (current or less than 30 days delinquent). The observation
+month of an identifiable quarantined report takes its place in the same
+ordering. [Freddie Mac User Guide](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf)
+
+An accepted zero-balance code or effective month is evidence of termination.
+Eligibility uses that evidence once the reporting month and effective month
+are both at or before the candidate. A missing effective month defaults to the
+reporting month. Each month key is stored as the first day of that month.
+`as_of_month` represents the decision at the end of the selected month.
+
+The command saves the following files together in `data/snapshots/`.
+
+| File | Contents |
+| --- | --- |
+| `snapshots.parquet` | One row per eligible loan with `loan_id`, `as_of_month`, and `first_payment_month`. |
+| `eligibility.parquet` | One row per accepted origination with `candidate_month`, `candidate_status`, any termination known by that month, and the primary `exclusion_reason`. |
+| `manifest.json` | Validation manifest hash, versioned eligibility rules, output hashes, and counts by decision and exclusion reason. |
+
+The first applicable reason wins in the order `no_report_in_window`,
+`quarantined_first_report`, `terminated_by_snapshot`, `unknown_delinquency`
+(blank or `XX`), and `not_current`.
+Eligible rows have a null reason. Repeating a run verifies and reuses the saved
+bundle. Use `--input-dir` or `--output-dir` for a different bundle.
+
+## Build 12-month outcomes
+
+Use the completed `data/validated/` and `data/snapshots/` bundles from the
+same run.
+
+```bat
+uv run --locked credit-risk build-outcomes
+```
+
+For each snapshot month `t0`, the outcome window starts at `t0+1` and ends at
+`t0+12`, inclusive. The cutoff defaults to the latest accepted reporting
+month across the validation bundle. Supply `--performance-cutoff YYYY-MM-DD`
+for a known cutoff or an earlier analysis month. `horizon_mature` records
+whether the full calendar window has elapsed by that cutoff, independently
+of whether an individual loan has a known outcome.
+
+| Label | Rule |
+| --- | --- |
+| `1` | An accepted numeric status of `03` or higher is recorded inside the window and by termination. An observed event remains positive when another follow-up month is missing or unreadable. |
+| `0` | Twelve months have accepted numeric status and no event, or a voluntary payoff (`01`) is confirmed with accepted numeric status in every calendar month through the effective exit month. |
+| `NULL` | Follow-up leaves the outcome unknown. The primary reason identifies a gap, unreadable status, unresolved exit, REO status, or an immature horizon. |
+
+An exit enters the calculation once both its reporting and effective months
+are at or before the earlier of the horizon end and performance cutoff. The
+earliest effective exit ends follow-up, with the reporting month used when the
+effective month is blank.
+Conflicting codes for that exit leave its reason unconfirmed. The output
+flags events recorded in the effective termination month and records the first
+`RA` month independently. [Freddie Mac User Guide](https://www.freddiemac.com/fmac-resources/research/pdf/user_guide.pdf)
+
+The command publishes `outcomes.parquet` and `manifest.json` under
+`data/outcomes/`. The Parquet contains one row per eligible snapshot with
+its `label`, `outcome_reason`, `event_month`, and follow-up counts.
+`at_risk_months` spans the observable calendar months through the horizon or
+an earlier termination. `followup_months` counts accepted reports in that
+span and `known_status_months` counts reports with numeric status. Month
+keys use the first day of the month. The manifest includes both input hashes,
+the cutoff source, outcome counts and monthly coverage. The same inputs and
+cutoff reuse the verified bundle. Use `--input-dir`, `--snapshots-dir`, or
+`--output-dir` to select other run directories.

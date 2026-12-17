@@ -13,7 +13,10 @@ import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
+from credit_risk.outcome_audit import compare_outcome_review, prepare_outcome_audit
+from credit_risk.outcomes import build_freddie_mac_outcomes
 from credit_risk.quality_report import write_quality_report
+from credit_risk.snapshots import build_freddie_mac_snapshots
 
 
 def _count_csv_records(path: Path) -> int:
@@ -107,6 +110,72 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("reports/local/data_quality"),
         help="Directory for the report bundle (default: reports/local/data_quality).",
     )
+    snapshots = commands.add_parser(
+        "build-snapshots", help="Select the Freddie Mac early-life decision cohort."
+    )
+    snapshots.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    snapshots.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/snapshots"),
+        help="Directory for the cohort and eligibility audit (default: data/snapshots).",
+    )
+    outcomes = commands.add_parser(
+        "build-outcomes", help="Label 12-month delinquency for eligible snapshots."
+    )
+    outcomes.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    outcomes.add_argument(
+        "--snapshots-dir",
+        type=Path,
+        default=Path("data/snapshots"),
+        help="Directory produced by build-snapshots (default: data/snapshots).",
+    )
+    outcomes.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/outcomes"),
+        help="Directory for the outcomes and manifest (default: data/outcomes).",
+    )
+    outcomes.add_argument(
+        "--performance-cutoff",
+        type=date.fromisoformat,
+        help="Performance cutoff in YYYY-MM-DD format (default: last accepted report month).",
+    )
+    audit = commands.add_parser(
+        "audit-outcomes",
+        help="Prepare manual outcome review and summarize REO sensitivity.",
+    )
+    audit.add_argument(
+        "--input-dir",
+        type=Path,
+        default=Path("data/validated"),
+        help="Directory produced by validate-data (default: data/validated).",
+    )
+    audit.add_argument(
+        "--outcomes-dir",
+        type=Path,
+        default=Path("data/outcomes"),
+        help="Directory produced by build-outcomes (default: data/outcomes).",
+    )
+    audit.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/local/outcome_audit"),
+        help="Directory for the audit files (default: reports/local/outcome_audit).",
+    )
+    audit.add_argument(
+        "--reviewed-csv", type=Path, help="Compare a filled review template by case ID."
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -148,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                     for table, stats in manifest["tables"].items()
                 },
             }
-        else:
+        elif args.command == "report-data-quality":
             quality_report = write_quality_report(
                 args.input_dir, args.validated_dir, args.output_dir
             )
@@ -167,6 +236,52 @@ def main(argv: list[str] | None = None) -> int:
                 "tables": {
                     table: {key: stats["total"][key] for key in metrics}
                     for table, stats in quality_report["tables"].items()
+                },
+            }
+        elif args.command == "build-snapshots":
+            manifest = build_freddie_mac_snapshots(args.input_dir, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "input_loans": manifest["input_loans"],
+                "eligible_loans": manifest["eligible_loans"],
+                "excluded_loans": manifest["excluded_loans"],
+                "exclusion_reasons": manifest["exclusion_reasons"],
+            }
+        elif args.command == "build-outcomes":
+            manifest = build_freddie_mac_outcomes(
+                args.input_dir,
+                args.snapshots_dir,
+                args.output_dir,
+                performance_cutoff=args.performance_cutoff,
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "input_snapshots": manifest["input_snapshots"],
+                "performance_cutoff_month": manifest["performance_cutoff_month"],
+                "cutoff_source": manifest["cutoff_source"],
+                "mature_snapshots": manifest["mature_snapshots"],
+                "label_counts": manifest["label_counts"],
+                "outcome_reasons": manifest["outcome_reasons"],
+                "events_in_termination_month": manifest["events_in_termination_month"],
+                "reo_snapshots": manifest["reo_snapshots"],
+            }
+        elif args.reviewed_csv:
+            summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
+        else:
+            manifest = prepare_outcome_audit(
+                args.input_dir, args.outcomes_dir, args.output_dir
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                **{
+                    key: manifest[key]
+                    for key in (
+                        "sample_labels",
+                        "primary_labels",
+                        "ra_labels",
+                        "labels_changed",
+                        "earlier_event_months",
+                    )
                 },
             }
     except duckdb.Error as error:

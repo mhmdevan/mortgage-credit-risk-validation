@@ -263,3 +263,16 @@ Training code can use `credit_risk.temporal_split.read_development_split`
 to load one development role. It rejects requests for OOT. Use a fresh
 output directory for each split build. The assignment bundle is published
 only when all its files have been written.
+
+## Build point-in-time model inputs
+
+Run after building the temporal split bundle.
+
+```bat
+uv run --locked credit-risk build-features --split train --output-dir data/features/train
+```
+
+With a separate pilot run, point `--validated-dir`, `--snapshots-dir` and
+`--split-dir` at that run's bundles. Choose a new output directory for each
+build. See the [feature contract](docs/feature_allowlist.md) for the versioned
+allowlist, availability assumptions and predictor and target file layout.

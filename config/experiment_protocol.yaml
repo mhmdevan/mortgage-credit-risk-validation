@@ -1,0 +1,158 @@
+schema_version: 1
+protocol_version: "1.0.0"
+status: pre_run
+project: mortgage-credit-risk-validation
+task: P0.3
+owner: Kamran
+reviewer: Mohammad
+problem_brief: docs/problem.md
+
+target:
+  event: recorded_90_plus_dpd
+  min_numeric_delinquency_status: "03"
+  horizon_months: 12
+  reporting_lag_months: 1
+  cohort_unit: eligible_loan_snapshot
+  month_field: as_of_month
+  id_field: loan_id
+  positive_label: 1
+  negative_label: 0
+  unknown_label: unknown
+  label_rules: docs/problem.md
+
+splits:
+  month_format: YYYY-MM
+  bounds: inclusive
+  windows:
+    train: {start: "2016-01", end: "2018-11"}
+    tune: {start: "2020-01", end: "2020-11"}
+    calibration: {start: "2022-01", end: "2022-11"}
+    oot: {start: "2024-01", end: "2024-12"}
+  label_maturity_buffer_months: 13
+  require_prior_labels_available_before_next_split: true
+  reject_cross_split_loan_overlap: true
+  primary_population: globally_matured_cohorts_known_outcomes
+  same_evaluation_rows_across_models: true
+
+models:
+  fit_split: train
+  tune_split: tune
+  refit_after_tuning: false
+  random_seed: 42
+  common_feature_allowlist: true
+  comparisons:
+    - {id: train_prevalence, role: diagnostic_baseline}
+    - {id: logistic_regression, role: reference}
+    - {id: catboost, role: challenger}
+  logistic_regression:
+    regularization: l2
+    grid:
+      C: [0.1, 1.0, 10.0]
+  catboost:
+    device: cpu
+    grid:
+      depth: [4, 6]
+      learning_rate: [0.03, 0.06]
+      iterations: [300, 600]
+  tune_selection:
+    - {metric: recall_at_5pct, direction: max}
+    - {metric: average_precision, direction: max}
+    - {metric: brier_score, direction: min}
+    - {metric: grid_order, direction: first}
+
+calibration:
+  fit_split: calibration
+  method: sigmoid
+  model_ids: [logistic_regression, catboost]
+  input_score: raw_margin_for_positive_class
+  promotion_score: calibrated_probability
+  diagnostic_score: raw_probability
+
+review_policy:
+  fraction: 0.05
+  group_by: as_of_month
+  capacity_rounding: floor
+  score_direction: descending
+  tie_break: sha256_of_utf8_loan_id_ascending
+  hash_collision_fallback: loan_id_ascending
+
+metrics:
+  primary:
+    id: recall_at_5pct
+    aggregation: pooled_positive_counts_after_monthly_selection
+    zero_positive_cohort_rule: zero_contribution
+    zero_positive_total: undefined
+  guardrails:
+    brier_score:
+      definition: mean_squared_error_of_positive_class_probability
+      challenger_max_reference_multiplier: 1.02
+    data_integrity:
+      duplicate_analysis_keys_max: 0
+      cross_split_loan_overlap_max: 0
+      future_feature_violations_max: 0
+      invalid_or_unpaired_predictions_max: 0
+      require_matured_primary_cohorts: true
+    unresolved_blocking_validation_findings_max: 0
+  diagnostics:
+    report:
+      - average_precision
+      - precision_at_5pct
+      - raw_and_calibrated_brier
+      - reliability_diagram
+      - outcome_coverage
+      - prevalence
+      - review_count
+      - recall_by_month
+    reliability_bins: 10
+    stability_slices: [as_of_month, ltv_band, missingness_band]
+    min_positive_count_for_main_slice: 30
+
+uncertainty:
+  method: paired_bootstrap_within_snapshot_month
+  replicates: 2000
+  seed: 42
+  confidence_level: 0.95
+  interval: percentile
+  interval_metrics: [recall_at_5pct_difference, average_precision]
+  recompute_monthly_capacity_and_rank: true
+  undefined_replicates: drop_and_report
+  min_valid_replicates: 1900
+
+promotion:
+  challenger: catboost
+  reference: logistic_regression
+  min_recall_gain_absolute: 0.03
+  min_recall_delta_ci_lower_bound_exclusive: 0.0
+  require_all_guardrails: true
+  status_if_invalid_or_blocked: insufficient_evidence
+  status_if_recall_or_brier_threshold_fails: retain_logistic
+  status_if_ci_is_insufficient_or_lower_bound_is_nonpositive: insufficient_evidence
+  status_if_all_pass: promote_catboost
+
+sensitivity:
+  reuse_frozen_predictions: true
+  affects_promotion: false
+  scenarios:
+    - id: include_reo_ra
+      rule: count_documented_in_horizon_reo_as_positive
+    - id: exclude_early_payoff_negatives
+      rule: remove_negatives_labeled_from_early_voluntary_payoff
+    - id: rank_all_eligible
+      rule: rank_matured_eligible_loans_including_unknown_outcomes
+  report: [scenario_rows, known_outcomes, positive_count, review_count, unknown_selected]
+
+freeze:
+  required_before: oot_model_evaluation
+  evidence:
+    - evaluated_code_commit
+    - protocol_version_and_sha256
+    - dataset_release_and_input_checksums
+    - label_definition_version
+    - split_manifest_and_sha256
+    - feature_allowlist_and_sha256
+    - model_artifact_sha256
+    - calibrator_artifact_sha256
+    - environment_lock_and_seed
+  review_by: [Kamran, Mohammad]
+  oot_runner: Mohammad
+  post_oot_changes_require_new_protocol_and_fresh_holdout: true

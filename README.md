@@ -3,7 +3,8 @@
 This project studies whether a monthly review queue can prioritize mortgages
 with a higher risk of a recorded delinquency of at least 90 days in the
 following 12 months.
-See the [product brief](problem.md) for the cohort and review policy.
+See the [product brief](docs/problem.md) for the cohort and review policy and the
+[experiment protocol](docs/experiment_protocol.md) for the split and model comparison.
 
 ## Run the bootstrap demo
 

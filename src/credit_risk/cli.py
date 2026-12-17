@@ -14,9 +14,10 @@ import yaml
 from credit_risk.data_quality import validate_freddie_mac_data
 from credit_risk.ingestion import ingest_freddie_mac_archive
 from credit_risk.outcome_audit import compare_outcome_review, prepare_outcome_audit
-from credit_risk.outcomes import build_freddie_mac_outcomes
+from credit_risk.outcomes import build_freddie_mac_outcomes, read_outcome_manifest
 from credit_risk.quality_report import write_quality_report
 from credit_risk.snapshots import build_freddie_mac_snapshots
+from credit_risk.temporal_split import build_temporal_split
 
 
 def _count_csv_records(path: Path) -> int:
@@ -176,6 +177,37 @@ def main(argv: list[str] | None = None) -> int:
     audit.add_argument(
         "--reviewed-csv", type=Path, help="Compare a filled review template by case ID."
     )
+    split = commands.add_parser(
+        "split", help="Build temporal assignments and a development-only label table."
+    )
+    split.add_argument(
+        "--snapshots",
+        type=Path,
+        default=Path("data/snapshots/snapshots.parquet"),
+        help="Snapshot Parquet or synthetic CSV.",
+    )
+    split.add_argument(
+        "--outcomes",
+        type=Path,
+        default=Path("data/outcomes/outcomes.parquet"),
+        help="Outcome Parquet or synthetic CSV.",
+    )
+    split.add_argument(
+        "--protocol",
+        type=Path,
+        default=Path("config/experiment_protocol.yaml"),
+        help="Versioned experiment protocol.",
+    )
+    split.add_argument(
+        "--performance-cutoff",
+        help="Last reporting month in YYYY-MM. Defaults to the verified outcome manifest.",
+    )
+    split.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data/splits"),
+        help="New directory for the temporal split bundle.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -264,6 +296,26 @@ def main(argv: list[str] | None = None) -> int:
                 "outcome_reasons": manifest["outcome_reasons"],
                 "events_in_termination_month": manifest["events_in_termination_month"],
                 "reo_snapshots": manifest["reo_snapshots"],
+            }
+        elif args.command == "split":
+            cutoff = args.performance_cutoff
+            if cutoff is None:
+                if args.outcomes.name != "outcomes.parquet":
+                    raise ValueError("Provide --performance-cutoff for custom outcomes")
+                outcome_manifest = read_outcome_manifest(args.outcomes.parent)
+                saved_cutoff = outcome_manifest.get("performance_cutoff_month")
+                if not saved_cutoff:
+                    raise ValueError("Outcome manifest has no performance cutoff")
+                cutoff = saved_cutoff[:7]
+            manifest = build_temporal_split(
+                args.snapshots, args.outcomes, args.protocol, cutoff, args.output_dir
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "performance_cutoff": manifest["performance_cutoff"],
+                "assignment_sha256": manifest["assignment_sha256"],
+                "outside_windows_rows": manifest["outside_windows_rows"],
+                "split_counts": manifest["split_counts"],
             }
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)

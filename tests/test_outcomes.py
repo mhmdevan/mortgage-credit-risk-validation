@@ -290,3 +290,43 @@ def test_outcome_audit_exports_blind_cases_and_compares_manual_review(
         "disagreements": 1,
         "disagreeing_case_ids": [incorrect["case_id"]],
     }
+
+
+def test_split_cli_reads_cutoff_from_outcome_bundle(
+    cohort_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = cohort_project / "data"
+    outcomes = tmp_path / "outcomes"
+    build_freddie_mac_outcomes(data / "validated", data / "snapshots", outcomes)
+    output = tmp_path / "splits"
+    arguments = [
+        "split",
+        "--snapshots",
+        str(data / "snapshots" / "snapshots.parquet"),
+        "--outcomes",
+        str(outcomes / "outcomes.parquet"),
+    ]
+
+    assert main([*arguments, "--output-dir", str(output)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["performance_cutoff"] == "2019-12"
+    assert summary["split_counts"]["train"] == {"assigned_rows": 18, "mature_rows": 18}
+    assert summary["split_counts"]["oot"] == {"assigned_rows": 0, "mature_rows": 0}
+    with duckdb.connect() as connection:
+        assert connection.read_parquet(str(output / "development.parquet")).count(
+            "*"
+        ).fetchone() == (9,)
+
+    with pytest.raises(SystemExit) as error:
+        main(
+            [
+                *arguments,
+                "--performance-cutoff",
+                "2019-10",
+                "--output-dir",
+                str(tmp_path / "bad-cutoff"),
+            ]
+        )
+    assert error.value.code == 1
+    assert "Outcome horizon_mature disagrees" in capsys.readouterr().err
+    assert not (tmp_path / "bad-cutoff").exists()

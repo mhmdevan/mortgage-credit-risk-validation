@@ -228,3 +228,38 @@ keys use the first day of the month. The manifest includes both input hashes,
 the cutoff source, outcome counts and monthly coverage. The same inputs and
 cutoff reuse the verified bundle. Use `--input-dir`, `--snapshots-dir`, or
 `--output-dir` to select other run directories.
+
+## Build temporal splits
+
+Run after building the snapshot and outcome bundles.
+
+```bat
+uv run --locked credit-risk split
+```
+
+The command uses the performance cutoff from the verified outcome manifest.
+For synthetic inputs, supply the cutoff explicitly.
+
+```bat
+uv run --locked credit-risk split --snapshots tests/fixtures/split_snapshots.csv --outcomes tests/fixtures/split_outcomes.csv --performance-cutoff 2025-12 --output-dir data/synthetic_splits
+```
+
+Input month keys use `YYYY-MM-01`, and the CLI assigns loans by the inclusive
+snapshot windows in [the protocol YAML](config/experiment_protocol.yaml).
+Every snapshot must have exactly one corresponding outcome. Snapshots outside
+the configured windows count toward exclusions. The calendar outcome horizon
+determines maturity even when an early event or payoff already gives a label.
+The assumed reporting lag determines when the prior split's labels would
+have been available before the next window begins.
+
+| Output | Contents |
+| --- | --- |
+| `splits.parquet` | Loan and month keys, split role, outcome end, label availability and maturity. |
+| `development.parquet` | Known outcomes in mature Train, Tune and Calibration cohorts. |
+| `cohort_coverage.csv` | Assigned and mature counts by cohort, with known and unknown counts for development cohorts. |
+| `manifest.json` | Protocol version, windows, cutoff, input and output checksums and a stable assignment SHA-256. |
+
+Training code can use `credit_risk.temporal_split.read_development_split`
+to load one development role. It rejects requests for OOT. Use a fresh
+output directory for each split build. The assignment bundle is published
+only when all its files have been written.

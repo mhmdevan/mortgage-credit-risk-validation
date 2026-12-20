@@ -12,13 +12,14 @@ import duckdb
 import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
+from credit_risk.development_report import write_development_report
 from credit_risk.features import build_development_inputs
 from credit_risk.ingestion import ingest_freddie_mac_archive
 from credit_risk.outcome_audit import compare_outcome_review, prepare_outcome_audit
 from credit_risk.outcomes import build_freddie_mac_outcomes, read_outcome_manifest
 from credit_risk.quality_report import write_quality_report
 from credit_risk.snapshots import build_freddie_mac_snapshots
-from credit_risk.temporal_split import build_temporal_split
+from credit_risk.temporal_split import DEVELOPMENT_SPLITS, build_temporal_split
 
 
 def _count_csv_records(path: Path) -> int:
@@ -215,10 +216,21 @@ def main(argv: list[str] | None = None) -> int:
     features.add_argument("--validated-dir", type=Path, default=Path("data/validated"))
     features.add_argument("--snapshots-dir", type=Path, default=Path("data/snapshots"))
     features.add_argument("--split-dir", type=Path, default=Path("data/splits"))
-    features.add_argument(
-        "--split", choices=("train", "tune", "calibration"), default="train"
-    )
+    features.add_argument("--split", choices=DEVELOPMENT_SPLITS, default="train")
     features.add_argument("--output-dir", type=Path, required=True)
+    development = commands.add_parser(
+        "report-development", help="Summarize development cohorts and model inputs."
+    )
+    development.add_argument("--split-dir", type=Path, default=Path("data/splits"))
+    development.add_argument(
+        "--features-dir", type=Path, default=Path("data/features/train")
+    )
+    development.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    development.add_argument(
+        "--output-dir", type=Path, default=Path("reports/local/development")
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -342,6 +354,18 @@ def main(argv: list[str] | None = None) -> int:
                 "split": manifest["split"],
                 "rows": manifest["rows"],
                 "features": manifest["features"],
+            }
+        elif args.command == "report-development":
+            manifest = write_development_report(
+                args.split_dir, args.features_dir, args.protocol, args.output_dir
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "splits": manifest["splits"],
+                "outside_windows_rows": manifest["outside_windows_rows"],
+                "feature_split": manifest["feature_split"],
+                "feature_rows": manifest["feature_rows"],
+                "feature_count": manifest["feature_count"],
             }
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)

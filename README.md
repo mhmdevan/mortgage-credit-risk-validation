@@ -276,3 +276,31 @@ With a separate pilot run, point `--validated-dir`, `--snapshots-dir` and
 `--split-dir` at that run's bundles. Choose a new output directory for each
 build. See the [feature contract](docs/feature_allowlist.md) for the versioned
 allowlist, availability assumptions and predictor and target file layout.
+
+## Summarize development cohorts
+
+Build the report from an existing temporal split and its development feature
+bundle. The default paths use `data/splits/` and `data/features/train/`.
+
+```bat
+uv run --locked credit-risk report-development
+```
+
+The report verifies the split and feature lineage against the experiment
+protocol. It summarizes Train, Tune and Calibration using the development
+label table. It reports immature and unknown outcomes separately. Positive
+prevalence uses mature known outcomes as the denominator. The monthly review
+budget applies the protocol's fraction with floor rounding before summing
+across months. A split can have observations and zero positive events.
+
+The command writes aggregate files to `reports/local/development/` by default.
+
+| File | Contents |
+| --- | --- |
+| `monthly_development.csv` | Assigned and mature counts, label coverage, positives, negatives and available review slots by snapshot month. |
+| `feature_summary.csv` | Missingness, distinct counts and numeric quantiles for one development feature bundle. |
+| `categorical_counts.csv` | Observed category frequencies among non-missing values. |
+| `manifest.json` | Input hashes, split totals, feature scope and output checksums. |
+
+Use `--split-dir`, `--features-dir`, `--protocol` and `--output-dir` to select
+the corresponding paths for another run. Choose a new report output directory.

@@ -304,3 +304,22 @@ The command writes aggregate files to `reports/local/development/` by default.
 
 Use `--split-dir`, `--features-dir`, `--protocol` and `--output-dir` to select
 the corresponding paths for another run. Choose a new report output directory.
+
+## Fit the logistic reference
+
+Use the combined development input bundle under `data/p3_development/`.
+
+```bat
+uv run --locked credit-risk fit-logistic
+```
+
+Train determines the constant prevalence, preprocessing and L2 logistic
+weights. Tune selects `C` with monthly Recall@5%, Average Precision, Brier
+score and grid order, in that order. Calibration fits a sigmoid to the
+selected model's frozen margins. The calibration diagnostics describe the
+same rows used to fit that sigmoid.
+
+The command saves the fitted preprocessing and classifier, sigmoid
+calibrator, metrics, and input and output checksums to
+`artifacts/logistic_baseline/`. Use `--input-dir`, `--protocol` and
+`--output-dir` for explicitly named development runs.

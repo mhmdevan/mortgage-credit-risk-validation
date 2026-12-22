@@ -231,6 +231,17 @@ def main(argv: list[str] | None = None) -> int:
     development.add_argument(
         "--output-dir", type=Path, default=Path("reports/local/development")
     )
+    logistic = commands.add_parser(
+        "fit-logistic",
+        help="Fit and calibrate the logistic reference on development data.",
+    )
+    logistic.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    logistic.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    logistic.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/logistic_baseline")
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -367,6 +378,12 @@ def main(argv: list[str] | None = None) -> int:
                 "feature_rows": manifest["feature_rows"],
                 "feature_count": manifest["feature_count"],
             }
+        elif args.command == "fit-logistic":
+            from credit_risk.logistic_baseline import fit_logistic_baseline
+
+            summary = fit_logistic_baseline(
+                args.input_dir, args.protocol, args.output_dir
+            )
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

@@ -6,7 +6,11 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "duckdb>=1.5,<2",
+    "joblib>=1.5,<2",
+    "numpy>=2,<3",
     "pyyaml>=6,<7",
+    "scikit-learn>=1.7.2,<1.8",
+    "threadpoolctl>=3.6,<4",
 ]
 
 [project.scripts]

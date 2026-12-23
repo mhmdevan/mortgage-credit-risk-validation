@@ -357,3 +357,22 @@ The GPU run records the protocol device, effective training device and
 selected model settings in its artifacts. `grid_seconds` includes the
 candidate fits and their Tune scoring. The OOT freeze records the model
 and training device selected for evaluation.
+
+## Record the pre-OOT freeze
+
+Commit the experiment code and configuration, then verify the existing
+development models.
+
+```bat
+uv run --locked credit-risk freeze-experiment
+```
+
+`artifacts/experiment_freeze/manifest.json` records the commit, model and
+calibrator checksums, development input lineage, label rules, split
+assignments, allowlist, environment lock and seed. The pre-OOT amendment
+records GPU training for CatBoost and binds to the versioned protocol.
+Dataset release metadata uses the values recorded at ingestion, including
+any missing release IDs.
+
+Use the manifest for the protocol's review before OOT evaluation. If the
+evaluation code commit changes, record its freeze in a new `--output-dir`.

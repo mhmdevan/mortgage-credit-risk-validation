@@ -264,6 +264,20 @@ def main(argv: list[str] | None = None) -> int:
     gpu_check.add_argument(
         "--gpu-device", type=int, default=0, help="Visible GPU index."
     )
+    freeze = commands.add_parser(
+        "freeze-experiment",
+        help="Verify and record the selected models before OOT evaluation.",
+    )
+    freeze.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    freeze.add_argument(
+        "--logistic-dir", type=Path, default=Path("artifacts/logistic_reference")
+    )
+    freeze.add_argument(
+        "--catboost-dir", type=Path, default=Path("artifacts/catboost_challenger_gpu")
+    )
+    freeze.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/experiment_freeze")
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -420,6 +434,12 @@ def main(argv: list[str] | None = None) -> int:
             from credit_risk.catboost_challenger import check_catboost_gpu
 
             summary = check_catboost_gpu(args.gpu_device)
+        elif args.command == "freeze-experiment":
+            from credit_risk.experiment_freeze import freeze_experiment
+
+            summary = freeze_experiment(
+                args.input_dir, args.logistic_dir, args.catboost_dir, args.output_dir
+            )
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

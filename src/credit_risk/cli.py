@@ -242,6 +242,28 @@ def main(argv: list[str] | None = None) -> int:
     logistic.add_argument(
         "--output-dir", type=Path, default=Path("artifacts/logistic_baseline")
     )
+    catboost = commands.add_parser(
+        "fit-catboost", help="Fit and calibrate the CatBoost challenger."
+    )
+    catboost.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    catboost.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    catboost.add_argument("--output-dir", type=Path)
+    catboost.add_argument(
+        "--device",
+        choices=("cpu", "gpu"),
+        help="Override the protocol's CatBoost device.",
+    )
+    catboost.add_argument(
+        "--gpu-device", type=int, default=0, help="Visible GPU index."
+    )
+    gpu_check = commands.add_parser(
+        "check-catboost-gpu", help="Train a small CatBoost model on the chosen GPU."
+    )
+    gpu_check.add_argument(
+        "--gpu-device", type=int, default=0, help="Visible GPU index."
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -384,6 +406,20 @@ def main(argv: list[str] | None = None) -> int:
             summary = fit_logistic_baseline(
                 args.input_dir, args.protocol, args.output_dir
             )
+        elif args.command == "fit-catboost":
+            from credit_risk.catboost_challenger import fit_catboost_challenger
+
+            summary = fit_catboost_challenger(
+                args.input_dir,
+                args.protocol,
+                args.output_dir,
+                device=args.device,
+                gpu_device=args.gpu_device,
+            )
+        elif args.command == "check-catboost-gpu":
+            from credit_risk.catboost_challenger import check_catboost_gpu
+
+            summary = check_catboost_gpu(args.gpu_device)
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

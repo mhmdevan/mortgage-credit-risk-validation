@@ -323,3 +323,37 @@ The command saves the fitted preprocessing and classifier, sigmoid
 calibrator, metrics, and input and output checksums to
 `artifacts/logistic_baseline/`. Use `--input-dir`, `--protocol` and
 `--output-dir` for explicitly named development runs.
+
+## Fit the CatBoost challenger
+
+Use the same verified development bundle to record both models under the
+current dependency lock.
+
+```bat
+uv run --locked credit-risk fit-logistic --output-dir artifacts/logistic_reference
+uv run --locked credit-risk fit-catboost
+```
+
+CatBoost uses the allowlisted categorical features directly and represents
+missing categories with a fixed token. It fits the CPU grid on Train and
+selects one configuration on Tune using the logistic reference's monthly
+review and metric code. Calibration fits a sigmoid to the selected
+model's raw margins.
+
+`artifacts/catboost_challenger/` contains the selected model in CatBoost's
+native format, the sigmoid calibrator, the complete Tune grid results and
+the run manifest.
+
+On a CUDA-enabled NVIDIA system, run a small CatBoost GPU fit followed by
+the development grid on the same verified inputs.
+
+```bat
+uv run --locked credit-risk check-catboost-gpu
+uv run --locked credit-risk fit-catboost --device gpu --output-dir artifacts/catboost_challenger_gpu
+```
+
+Both commands accept `--gpu-device` and use visible device `0` by default.
+The GPU run records the protocol device, effective training device and
+selected model settings in its artifacts. `grid_seconds` includes the
+candidate fits and their Tune scoring. The OOT freeze records the model
+and training device selected for evaluation.

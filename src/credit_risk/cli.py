@@ -278,6 +278,14 @@ def main(argv: list[str] | None = None) -> int:
     freeze.add_argument(
         "--output-dir", type=Path, default=Path("artifacts/experiment_freeze")
     )
+    oot = commands.add_parser(
+        "prepare-oot",
+        help="Prepare cohort keys and predictors for the 2024 OOT window.",
+    )
+    oot.add_argument(
+        "--freeze", type=Path, default=Path("artifacts/experiment_freeze/manifest.json")
+    )
+    oot.add_argument("--output-dir", type=Path, default=Path("data/oot_2024"))
     args = parser.parse_args(argv)
 
     try:
@@ -440,6 +448,23 @@ def main(argv: list[str] | None = None) -> int:
             summary = freeze_experiment(
                 args.input_dir, args.logistic_dir, args.catboost_dir, args.output_dir
             )
+        elif args.command == "prepare-oot":
+            from credit_risk.oot_preparation import prepare_oot
+
+            manifest = prepare_oot(args.freeze, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                **{
+                    key: manifest[key]
+                    for key in (
+                        "rows",
+                        "monthly_rows",
+                        "required_performance_cutoff",
+                        "development_overlap_rows",
+                        "freeze_sha256",
+                    )
+                },
+            }
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

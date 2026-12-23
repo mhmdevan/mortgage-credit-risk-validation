@@ -376,3 +376,22 @@ any missing release IDs.
 
 Use the manifest for the protocol's review before OOT evaluation. If the
 evaluation code commit changes, record its freeze in a new `--output-dir`.
+
+## Prepare the 2024 OOT cohort
+
+Save `sample_2023.zip` and `sample_2024.zip` from the Freddie Mac Standard
+Dataset annual samples in `data/raw/freddie_mac/`. Keep the development runs
+and their split manifests available at the paths recorded in the freeze.
+
+```bat
+uv run --locked credit-risk prepare-oot
+```
+
+Eligible January–December 2024 snapshots from the new samples and the frozen
+development vintages are included. Preparation verifies coverage for each
+calendar month, the source reporting cutoffs for the 12-month horizon, and
+loan-ID disjointness with all development assignments. It writes
+`data/oot_2024/cohort.parquet` and `predictors.parquet` in the same row order
+along with a manifest that records source runs and file checksums. The
+predictors contain only the frozen origination allowlist. Construct OOT labels
+and score the frozen models during the locked evaluation.

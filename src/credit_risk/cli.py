@@ -286,6 +286,23 @@ def main(argv: list[str] | None = None) -> int:
         "--freeze", type=Path, default=Path("artifacts/experiment_freeze/manifest.json")
     )
     oot.add_argument("--output-dir", type=Path, default=Path("data/oot_2024"))
+    oot_freeze = commands.add_parser(
+        "freeze-oot", help="Record the 2024 OOT inputs and scoring revision for review."
+    )
+    oot_freeze.add_argument(
+        "--freeze", type=Path, default=Path("artifacts/experiment_freeze/manifest.json")
+    )
+    oot_freeze.add_argument("--prepared-dir", type=Path, default=Path("data/oot_2024"))
+    oot_freeze.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/oot_2024_review")
+    )
+    oot_evaluation = commands.add_parser(
+        "evaluate-oot", help="Evaluate the frozen models using the reviewed OOT record."
+    )
+    oot_evaluation.add_argument("--reviewed", type=Path, required=True)
+    oot_evaluation.add_argument(
+        "--output-dir", type=Path, default=Path("reports/local/oot_2024")
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -465,6 +482,14 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 },
             }
+        elif args.command == "freeze-oot":
+            from credit_risk.oot_evaluation import freeze_oot
+
+            summary = freeze_oot(args.freeze, args.prepared_dir, args.output_dir)
+        elif args.command == "evaluate-oot":
+            from credit_risk.oot_evaluation import evaluate_oot
+
+            summary = evaluate_oot(args.reviewed, args.output_dir)
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

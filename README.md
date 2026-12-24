@@ -374,8 +374,9 @@ records GPU training for CatBoost and binds to the versioned protocol.
 Dataset release metadata uses the values recorded at ingestion, including
 any missing release IDs.
 
-Use the manifest for the protocol's review before OOT evaluation. If the
-evaluation code commit changes, record its freeze in a new `--output-dir`.
+Use the model freeze when preparing and reviewing OOT. The `freeze-oot`
+command records the committed evaluation code and prepared cohort in a
+separate manifest.
 
 ## Prepare the 2024 OOT cohort
 
@@ -395,3 +396,33 @@ loan-ID disjointness with all development assignments. It writes
 along with a manifest that records source runs and file checksums. The
 predictors contain only the frozen origination allowlist. Construct OOT labels
 and score the frozen models during the locked evaluation.
+
+## Evaluate the locked OOT cohort
+
+Commit the evaluation code, then generate the record for Kamran and Mohammad
+to review under the experiment protocol.
+
+```bat
+uv run --locked credit-risk freeze-oot
+```
+
+`artifacts/oot_2024_review/manifest.json` binds the evaluation commit,
+prepared cohort and feature checksums, source provenance and cutoffs, frozen
+model and calibrator checksums, and the evaluation settings. If any inputs or
+the evaluation commit change before review, use a new `--output-dir` for the
+updated record. Resolve any blocking validation findings in the review.
+
+After the review, run the locked evaluation using that exact record.
+
+```bat
+uv run --locked credit-risk evaluate-oot --reviewed artifacts/oot_2024_review/manifest.json
+```
+
+`reports/local/oot_2024/metrics.json` contains the primary known-outcome
+comparison, paired within-month bootstrap intervals, monthly outcome coverage,
+and the three sensitivity checks. Stability diagnostics show results for LTV
+bands at 80% and 90% (plus missing LTV) and zero, one, or at least two missing
+features. Slice recall uses the selections from the full monthly queue. The
+reliability diagram compares raw and calibrated predictions in ten equal-width
+probability bins. Keep `predictions.parquet` and the run manifest with the
+other private outputs to preserve the first evaluation.

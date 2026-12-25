@@ -276,3 +276,153 @@ With a separate pilot run, point `--validated-dir`, `--snapshots-dir` and
 `--split-dir` at that run's bundles. Choose a new output directory for each
 build. See the [feature contract](docs/feature_allowlist.md) for the versioned
 allowlist, availability assumptions and predictor and target file layout.
+
+## Summarize development cohorts
+
+Build the report from an existing temporal split and its development feature
+bundle. The default paths use `data/splits/` and `data/features/train/`.
+
+```bat
+uv run --locked credit-risk report-development
+```
+
+The report verifies the split and feature lineage against the experiment
+protocol. It summarizes Train, Tune and Calibration using the development
+label table. It reports immature and unknown outcomes separately. Positive
+prevalence uses mature known outcomes as the denominator. The monthly review
+budget applies the protocol's fraction with floor rounding before summing
+across months. A split can have observations and zero positive events.
+
+The command writes aggregate files to `reports/local/development/` by default.
+
+| File | Contents |
+| --- | --- |
+| `monthly_development.csv` | Assigned and mature counts, label coverage, positives, negatives and available review slots by snapshot month. |
+| `feature_summary.csv` | Missingness, distinct counts and numeric quantiles for one development feature bundle. |
+| `categorical_counts.csv` | Observed category frequencies among non-missing values. |
+| `manifest.json` | Input hashes, split totals, feature scope and output checksums. |
+
+Use `--split-dir`, `--features-dir`, `--protocol` and `--output-dir` to select
+the corresponding paths for another run. Choose a new report output directory.
+
+## Fit the logistic reference
+
+Use the combined development input bundle under `data/p3_development/`.
+
+```bat
+uv run --locked credit-risk fit-logistic
+```
+
+Train determines the constant prevalence, preprocessing and L2 logistic
+weights. Tune selects `C` with monthly Recall@5%, Average Precision, Brier
+score and grid order, in that order. Calibration fits a sigmoid to the
+selected model's frozen margins. The calibration diagnostics describe the
+same rows used to fit that sigmoid.
+
+The command saves the fitted preprocessing and classifier, sigmoid
+calibrator, metrics, and input and output checksums to
+`artifacts/logistic_baseline/`. Use `--input-dir`, `--protocol` and
+`--output-dir` for explicitly named development runs.
+
+## Fit the CatBoost challenger
+
+Use the same verified development bundle to record both models under the
+current dependency lock.
+
+```bat
+uv run --locked credit-risk fit-logistic --output-dir artifacts/logistic_reference
+uv run --locked credit-risk fit-catboost
+```
+
+CatBoost uses the allowlisted categorical features directly and represents
+missing categories with a fixed token. It fits the CPU grid on Train and
+selects one configuration on Tune using the logistic reference's monthly
+review and metric code. Calibration fits a sigmoid to the selected
+model's raw margins.
+
+`artifacts/catboost_challenger/` contains the selected model in CatBoost's
+native format, the sigmoid calibrator, the complete Tune grid results and
+the run manifest.
+
+On a CUDA-enabled NVIDIA system, run a small CatBoost GPU fit followed by
+the development grid on the same verified inputs.
+
+```bat
+uv run --locked credit-risk check-catboost-gpu
+uv run --locked credit-risk fit-catboost --device gpu --output-dir artifacts/catboost_challenger_gpu
+```
+
+Both commands accept `--gpu-device` and use visible device `0` by default.
+The GPU run records the protocol device, effective training device and
+selected model settings in its artifacts. `grid_seconds` includes the
+candidate fits and their Tune scoring. The OOT freeze records the model
+and training device selected for evaluation.
+
+## Record the pre-OOT freeze
+
+Commit the experiment code and configuration, then verify the existing
+development models.
+
+```bat
+uv run --locked credit-risk freeze-experiment
+```
+
+`artifacts/experiment_freeze/manifest.json` records the commit, model and
+calibrator checksums, development input lineage, label rules, split
+assignments, allowlist, environment lock and seed. The pre-OOT amendment
+records GPU training for CatBoost and binds to the versioned protocol.
+Dataset release metadata uses the values recorded at ingestion, including
+any missing release IDs.
+
+Use the model freeze when preparing and reviewing OOT. The `freeze-oot`
+command records the committed evaluation code and prepared cohort in a
+separate manifest.
+
+## Prepare the 2024 OOT cohort
+
+Save `sample_2023.zip` and `sample_2024.zip` from the Freddie Mac Standard
+Dataset annual samples in `data/raw/freddie_mac/`. Keep the development runs
+and their split manifests available at the paths recorded in the freeze.
+
+```bat
+uv run --locked credit-risk prepare-oot
+```
+
+Eligible January–December 2024 snapshots from the new samples and the frozen
+development vintages are included. Preparation verifies coverage for each
+calendar month, the source reporting cutoffs for the 12-month horizon, and
+loan-ID disjointness with all development assignments. It writes
+`data/oot_2024/cohort.parquet` and `predictors.parquet` in the same row order
+along with a manifest that records source runs and file checksums. The
+predictors contain only the frozen origination allowlist. Construct OOT labels
+and score the frozen models during the locked evaluation.
+
+## Evaluate the locked OOT cohort
+
+Commit the evaluation code, then generate the record for Kamran and Mohammad
+to review under the experiment protocol.
+
+```bat
+uv run --locked credit-risk freeze-oot
+```
+
+`artifacts/oot_2024_review/manifest.json` binds the evaluation commit,
+prepared cohort and feature checksums, source provenance and cutoffs, frozen
+model and calibrator checksums, and the evaluation settings. If any inputs or
+the evaluation commit change before review, use a new `--output-dir` for the
+updated record. Resolve any blocking validation findings in the review.
+
+After the review, run the locked evaluation using that exact record.
+
+```bat
+uv run --locked credit-risk evaluate-oot --reviewed artifacts/oot_2024_review/manifest.json
+```
+
+`reports/local/oot_2024/metrics.json` contains the primary known-outcome
+comparison, paired within-month bootstrap intervals, monthly outcome coverage,
+and the three sensitivity checks. Stability diagnostics show results for LTV
+bands at 80% and 90% (plus missing LTV) and zero, one, or at least two missing
+features. Slice recall uses the selections from the full monthly queue. The
+reliability diagram compares raw and calibrated predictions in ten equal-width
+probability bins. Keep `predictions.parquet` and the run manifest with the
+other private outputs to preserve the first evaluation.

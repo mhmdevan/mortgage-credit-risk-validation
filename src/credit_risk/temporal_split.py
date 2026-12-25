@@ -13,8 +13,8 @@ import yaml
 
 from credit_risk.ingestion import file_sha256
 
-_DEVELOPMENT_SPLITS = ("train", "tune", "calibration")
-_SPLITS = (*_DEVELOPMENT_SPLITS, "oot")
+DEVELOPMENT_SPLITS = ("train", "tune", "calibration")
+_SPLITS = (*DEVELOPMENT_SPLITS, "oot")
 
 
 def _parse_month(value: object, field: str) -> date:
@@ -317,7 +317,7 @@ def read_development_split(
     connection: duckdb.DuckDBPyConnection, output_dir: Path, split: str
 ) -> duckdb.DuckDBPyRelation:
     """Load known outcomes for a development role."""
-    if split not in _DEVELOPMENT_SPLITS:
+    if split not in DEVELOPMENT_SPLITS:
         raise ValueError("Development split must be train, tune, or calibration")
     path = output_dir / "development.parquet"
     manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))

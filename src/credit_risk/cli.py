@@ -12,13 +12,14 @@ import duckdb
 import yaml
 
 from credit_risk.data_quality import validate_freddie_mac_data
+from credit_risk.development_report import write_development_report
 from credit_risk.features import build_development_inputs
 from credit_risk.ingestion import ingest_freddie_mac_archive
 from credit_risk.outcome_audit import compare_outcome_review, prepare_outcome_audit
 from credit_risk.outcomes import build_freddie_mac_outcomes, read_outcome_manifest
 from credit_risk.quality_report import write_quality_report
 from credit_risk.snapshots import build_freddie_mac_snapshots
-from credit_risk.temporal_split import build_temporal_split
+from credit_risk.temporal_split import DEVELOPMENT_SPLITS, build_temporal_split
 
 
 def _count_csv_records(path: Path) -> int:
@@ -215,10 +216,93 @@ def main(argv: list[str] | None = None) -> int:
     features.add_argument("--validated-dir", type=Path, default=Path("data/validated"))
     features.add_argument("--snapshots-dir", type=Path, default=Path("data/snapshots"))
     features.add_argument("--split-dir", type=Path, default=Path("data/splits"))
-    features.add_argument(
-        "--split", choices=("train", "tune", "calibration"), default="train"
-    )
+    features.add_argument("--split", choices=DEVELOPMENT_SPLITS, default="train")
     features.add_argument("--output-dir", type=Path, required=True)
+    development = commands.add_parser(
+        "report-development", help="Summarize development cohorts and model inputs."
+    )
+    development.add_argument("--split-dir", type=Path, default=Path("data/splits"))
+    development.add_argument(
+        "--features-dir", type=Path, default=Path("data/features/train")
+    )
+    development.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    development.add_argument(
+        "--output-dir", type=Path, default=Path("reports/local/development")
+    )
+    logistic = commands.add_parser(
+        "fit-logistic",
+        help="Fit and calibrate the logistic reference on development data.",
+    )
+    logistic.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    logistic.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    logistic.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/logistic_baseline")
+    )
+    catboost = commands.add_parser(
+        "fit-catboost", help="Fit and calibrate the CatBoost challenger."
+    )
+    catboost.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    catboost.add_argument(
+        "--protocol", type=Path, default=Path("config/experiment_protocol.yaml")
+    )
+    catboost.add_argument("--output-dir", type=Path)
+    catboost.add_argument(
+        "--device",
+        choices=("cpu", "gpu"),
+        help="Override the protocol's CatBoost device.",
+    )
+    catboost.add_argument(
+        "--gpu-device", type=int, default=0, help="Visible GPU index."
+    )
+    gpu_check = commands.add_parser(
+        "check-catboost-gpu", help="Train a small CatBoost model on the chosen GPU."
+    )
+    gpu_check.add_argument(
+        "--gpu-device", type=int, default=0, help="Visible GPU index."
+    )
+    freeze = commands.add_parser(
+        "freeze-experiment",
+        help="Verify and record the selected models before OOT evaluation.",
+    )
+    freeze.add_argument("--input-dir", type=Path, default=Path("data/p3_development"))
+    freeze.add_argument(
+        "--logistic-dir", type=Path, default=Path("artifacts/logistic_reference")
+    )
+    freeze.add_argument(
+        "--catboost-dir", type=Path, default=Path("artifacts/catboost_challenger_gpu")
+    )
+    freeze.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/experiment_freeze")
+    )
+    oot = commands.add_parser(
+        "prepare-oot",
+        help="Prepare cohort keys and predictors for the 2024 OOT window.",
+    )
+    oot.add_argument(
+        "--freeze", type=Path, default=Path("artifacts/experiment_freeze/manifest.json")
+    )
+    oot.add_argument("--output-dir", type=Path, default=Path("data/oot_2024"))
+    oot_freeze = commands.add_parser(
+        "freeze-oot", help="Record the 2024 OOT inputs and scoring revision for review."
+    )
+    oot_freeze.add_argument(
+        "--freeze", type=Path, default=Path("artifacts/experiment_freeze/manifest.json")
+    )
+    oot_freeze.add_argument("--prepared-dir", type=Path, default=Path("data/oot_2024"))
+    oot_freeze.add_argument(
+        "--output-dir", type=Path, default=Path("artifacts/oot_2024_review")
+    )
+    oot_evaluation = commands.add_parser(
+        "evaluate-oot", help="Evaluate the frozen models using the reviewed OOT record."
+    )
+    oot_evaluation.add_argument("--reviewed", type=Path, required=True)
+    oot_evaluation.add_argument(
+        "--output-dir", type=Path, default=Path("reports/local/oot_2024")
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -343,6 +427,69 @@ def main(argv: list[str] | None = None) -> int:
                 "rows": manifest["rows"],
                 "features": manifest["features"],
             }
+        elif args.command == "report-development":
+            manifest = write_development_report(
+                args.split_dir, args.features_dir, args.protocol, args.output_dir
+            )
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                "splits": manifest["splits"],
+                "outside_windows_rows": manifest["outside_windows_rows"],
+                "feature_split": manifest["feature_split"],
+                "feature_rows": manifest["feature_rows"],
+                "feature_count": manifest["feature_count"],
+            }
+        elif args.command == "fit-logistic":
+            from credit_risk.logistic_baseline import fit_logistic_baseline
+
+            summary = fit_logistic_baseline(
+                args.input_dir, args.protocol, args.output_dir
+            )
+        elif args.command == "fit-catboost":
+            from credit_risk.catboost_challenger import fit_catboost_challenger
+
+            summary = fit_catboost_challenger(
+                args.input_dir,
+                args.protocol,
+                args.output_dir,
+                device=args.device,
+                gpu_device=args.gpu_device,
+            )
+        elif args.command == "check-catboost-gpu":
+            from credit_risk.catboost_challenger import check_catboost_gpu
+
+            summary = check_catboost_gpu(args.gpu_device)
+        elif args.command == "freeze-experiment":
+            from credit_risk.experiment_freeze import freeze_experiment
+
+            summary = freeze_experiment(
+                args.input_dir, args.logistic_dir, args.catboost_dir, args.output_dir
+            )
+        elif args.command == "prepare-oot":
+            from credit_risk.oot_preparation import prepare_oot
+
+            manifest = prepare_oot(args.freeze, args.output_dir)
+            summary = {
+                "manifest": str(args.output_dir / "manifest.json"),
+                **{
+                    key: manifest[key]
+                    for key in (
+                        "rows",
+                        "monthly_rows",
+                        "required_performance_cutoff",
+                        "development_overlap_rows",
+                        "freeze_sha256",
+                    )
+                },
+            }
+        elif args.command == "freeze-oot":
+            from credit_risk.oot_evaluation import freeze_oot
+
+            summary = freeze_oot(args.freeze, args.prepared_dir, args.output_dir)
+        elif args.command == "evaluate-oot":
+            from credit_risk.oot_evaluation import evaluate_oot
+
+            summary = evaluate_oot(args.reviewed, args.output_dir)
         elif args.reviewed_csv:
             summary = compare_outcome_review(args.output_dir, args.reviewed_csv)
         else:

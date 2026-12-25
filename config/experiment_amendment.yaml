@@ -1,0 +1,5 @@
+schema_version: 1
+amendment_version: "1"
+base_protocol_version: "1.0.0"
+base_protocol_sha256_lf: "e0ca25cbb9c6f7eac68bbaf067bc3f340a66378e89fd4df9b7b052c99c2c8341"
+catboost_training_device: gpu
